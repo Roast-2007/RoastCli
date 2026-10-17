@@ -71,7 +71,8 @@ function buildGeometry(columns: number, rows: number, tier: HiveTier) {
   const geometry = tier === 'line' || tier === 'tiny' ? { grid: Array<string>(rows).fill(' '.repeat(columns)), cellAt: new Int32Array(columns * rows).fill(-1), cells: [] } : generateHoneycomb(columns, rows, tier, { chamber: layout.chamber });
   const candidates = geometry.cells.filter(cell => cell.outline.every(([x, y]) => x >= 0 && x < columns && y >= 0 && y < layout.chamber.y));
   candidates.sort((a, b) => (layout.chamber.y - a.cy) ** 2 + (columns / 2 - a.cx) ** 2 - ((layout.chamber.y - b.cy) ** 2 + (columns / 2 - b.cx) ** 2));
-  const distances = geometry.cells.map(cell => Math.hypot(Math.max(0, Math.abs(cell.cx - columns / 2) - layout.chamber.w / 2), Math.max(0, Math.abs(cell.cy - rows / 2) - layout.chamber.h / 2)));
+  const origin = candidates[0] ?? { cx: columns / 2, cy: rows / 2 };
+  const distances = geometry.cells.map(cell => Math.hypot(cell.cx - origin.cx, cell.cy - origin.cy));
   const max = Math.max(1, ...distances);
   return { ...geometry, ...layout, queen: candidates[0]?.id, distances: distances.map(distance => distance / max), tier, columns, rows };
 }

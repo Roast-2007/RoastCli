@@ -29,8 +29,9 @@ class Terminal extends EventEmitter {
   ) {
     super();
   }
-  write(chunk: string) {
+  write(chunk: string, callback?: () => void) {
     this.chunks.push(chunk);
+    callback?.();
     return true;
   }
   frames() {

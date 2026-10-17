@@ -17,6 +17,7 @@ import { useTerminal, useGlyphs } from '../terminal.js';
 import { editorViewport } from '../layout.js';
 import { displayWidth, graphemes, nextBoundary, previousBoundary, truncateDisplay } from '../../core/text-width.js';
 import { isMouseInput } from '../mouse.js';
+import { isTerminalReply } from '../terminal-replies.js';
 
 export interface InputActions {
   enter(): void;
@@ -217,7 +218,7 @@ export function InputBox({
   );
   useInput(
     (input, key) => {
-      if (isMouseInput(input)) return;
+      if (key.eventType === 'release' || isMouseInput(input) || isTerminalReply(input)) return;
       if (acceptInput?.(input) === false) return;
       if (attachments && (key.ctrl || key.meta) && input === 'v') {
         readImages(async () => {
@@ -285,7 +286,6 @@ export function InputBox({
     },
     { isActive: active },
   );
-
   const empty = state.lines.length === 1 && state.lines[0] === '';
   return (
     <Box flexDirection="column">

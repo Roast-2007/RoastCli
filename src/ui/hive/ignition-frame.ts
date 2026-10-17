@@ -8,8 +8,9 @@ export interface Span { text: string; style: number }
 export interface IgnitionCells { columns: number; rows: number; chars: string[][]; styles: Int16Array }
 export const HIVE_TITLE = `ROAST HIVE v${VERSION}`;
 export const HIVE_SUBTITLE = `H   I   V   E  v${VERSION}`;
-/** Timeline (ms): the ring leaves the chamber at once, crosses the hive by 440, every cell has cooled by SETTLED_MS (780), then the frame holds. */
-const WAVE_START = 0, WAVE_SPAN = 440, HEAT = 180, COOL = 160, QUEEN_AT = 600, TITLE_AT = 620, FACTS_AT = 740;
+export const IGNITION_MS = 1300;
+/** Queen ignites first; the wave crosses the hive in 600ms, settles at 1000ms, then holds for 300ms. */
+const WAVE_START = 60, WAVE_SPAN = 600, HEAT = 180, COOL = 160, TITLE_AT = 800, FACTS_AT = 920;
 export const SETTLED_MS = WAVE_START + WAVE_SPAN + HEAT + COOL;
 export function ignitionPalette(theme: Theme) {
   return [
@@ -29,10 +30,11 @@ export function ignitionCells(geometry: ReturnType<typeof hiveGeometry>, time: n
   const put = (x: number, y: number, ch: string, style: number) => { if (x >= 0 && y >= 0 && x < columns && y < rows) { chars[y]![x] = ch; styles[y * columns + x] = style; } };
   // One style decision per cell per frame. The ring lights each outline while the
   // interior burns, cools through a dim accent and returns to the resting border:
-  // the settled frame keeps no leftover colour except the queen cell.
+  // the settled frame keeps no leftover colour on any cell.
+  const outlineStyle = (elapsed: number, d: number) => elapsed < 0 || elapsed >= HEAT + COOL ? 0 : elapsed < HEAT ? ringStyle(d) : 4;
   for (const cell of geometry.cells) {
-    const d = geometry.distances[cell.id]!, elapsed = time - (WAVE_START + WAVE_SPAN * d);
-    const outline = elapsed < 0 || elapsed >= HEAT + COOL ? 0 : elapsed < HEAT ? ringStyle(d) : 4;
+    const d = geometry.distances[cell.id]!, elapsed = time - (cell.id === geometry.queen ? 0 : WAVE_START + WAVE_SPAN * d);
+    const outline = outlineStyle(elapsed, d);
     for (const [x, y, ch] of cell.outline) put(x, y, ch, outline);
     if (elapsed >= 0 && elapsed < HEAT) {
       const heat = Math.min(5, Math.floor(elapsed / (HEAT / 6))), ch = '@#*+:.'.charAt(heat), style = [1, 1, 2, 2, 3, 4][heat]!;
@@ -44,14 +46,14 @@ export function ignitionCells(geometry: ReturnType<typeof hiveGeometry>, time: n
   }
   // Neighbours share the queen's edges; light them last so the whole cell glows.
   const queen = geometry.queen === undefined ? undefined : geometry.cells[geometry.queen];
-  if (queen && time >= QUEEN_AT) for (const [x, y, ch] of queen.outline) put(x, y, ch, 1);
-  const text = (value: string, y: number, style: number, reveal = false, width = block.w) => {
-    const line = truncateDisplay(terminalText(value), width), start = Math.floor((columns - displayWidth(line)) / 2);
+  if (queen) for (const [x, y, ch] of queen.outline) put(x, y, ch, outlineStyle(time, 0));
+  const text = (value: string, y: number, style: number, reveal = false, width = block.w, left?: number) => {
+    const line = truncateDisplay(terminalText(value), width), start = left ?? Math.floor((columns - displayWidth(line)) / 2);
     let x = start;
     for (const part of graphemes(line)) {
       const ch = part.text;
-      const col = x - start, appeared = 300 + 400 * col / Math.max(1, width - 1);
-      if (!reveal || time >= appeared) put(x, y, ch, reveal ? time - appeared < 60 ? 1 : 6 + Math.min(7, Math.floor(col * 8 / width)) : tier === 'line' ? Math.abs(col - time / 900 * width) < 2 ? 1 : 6 + Math.min(7, Math.floor(col * 8 / width)) : style);
+      const col = x - start, appeared = 300 + 500 * col / Math.max(1, width - 1);
+      if (!reveal || time >= appeared) put(x, y, ch, reveal ? time - appeared < 60 ? 1 : 6 + Math.min(7, Math.floor(col * 8 / width)) : tier === 'line' ? Math.abs(col - time / SETTLED_MS * width) < 2 ? 1 : 6 + Math.min(7, Math.floor(col * 8 / width)) : style);
       // Wide facts consume two columns; the empty trailing cell keeps the
       // physical width fixed when the row is painted.
       if (displayWidth(ch) === 2) put(x + 1, y, '', style);
@@ -60,7 +62,7 @@ export function ignitionCells(geometry: ReturnType<typeof hiveGeometry>, time: n
   };
   if (tier === 'line' || tier === 'tiny') text(tier === 'tiny' ? 'ROAST' : HIVE_TITLE, Math.floor(rows / 2), 6 + Math.min(7, Math.floor(time / 120)), false, columns);
   else {
-    logo.forEach((line, row) => text(line, block.y + row, 6, true));
+    logo.forEach((line, row) => text(line, block.y + row, 6, true, block.w, block.x));
     if (time >= TITLE_AT) {
       if (logo.length > 1) {
         text(HIVE_SUBTITLE, block.y + logo.length + 1, 1);

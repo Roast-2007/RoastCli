@@ -176,6 +176,7 @@ function Workspace({
   }, [ready, stdin, store]);
   useInput(
     (input, key) => {
+      if (key.eventType === 'release') return;
       const events = parseMouse(input);
       if (events.length) {
         if (mouse === false || detailRef.current) return;

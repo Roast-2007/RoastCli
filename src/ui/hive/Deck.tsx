@@ -300,6 +300,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
   };
   useInput(
     (input, key) => {
+      if (key.eventType === 'release') return;
       if (input === '\ue019' || input === '\ue014') return;
       if (parseMouse(input).length) return;
       if (key.ctrl && input === 'g') return onExit();

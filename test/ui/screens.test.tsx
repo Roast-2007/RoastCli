@@ -7,7 +7,8 @@ import { ProviderRegistry } from '../../src/providers/adapter.js';
 import { App, type AppProps } from '../../src/ui/App.js';
 import { Deck as MissionControl, type DeckProps as MissionControlProps } from '../../src/ui/hive/Deck.js';
 import { ProviderWizard, type ProviderWizardProps } from '../../src/ui/providers/ProviderWizard.js';
-import { releaseScreen, runInteractive } from '../../src/ui/screens.js';
+import { releaseScreen, runInteractive, runTrustPrompt, runProviderWizard } from '../../src/ui/screens.js';
+import { kittyKeyboardMode } from '../../src/ui/terminal-capabilities.js';
 import { ScriptedProvider } from '../fixtures/scripted-provider.js';
 import { tempWorkspace } from '../fixtures/workspace.js';
 import { checkForUpdate } from '../../src/cli/update.js';
@@ -19,6 +20,7 @@ vi.mock('../../src/cli/update.js', async (original) => ({
   ...(await original<typeof import('../../src/cli/update.js')>()),
   checkForUpdate: vi.fn(async () => undefined),
 }));
+vi.mock('../../src/ui/terminal-capabilities.js', () => ({ kittyKeyboardMode: vi.fn(async () => 'enabled') }));
 
 const fake = vi.hoisted(() => ({
   rendered: [] as { element: ReactElement; instance: Instance; options: Record<string, unknown> }[],
@@ -71,15 +73,28 @@ beforeEach(() => {
   fake.rendered = [];
   fake.lifecycle = [];
   vi.mocked(checkForUpdate).mockReset().mockResolvedValue(undefined);
+  vi.mocked(kittyKeyboardMode).mockReset().mockResolvedValue('enabled');
 });
 
 describe('screen lifecycle', () => {
+  it.each([runTrustPrompt, runProviderWizard])('waits for capability detection before rendering %s', async run => {
+    let finish!: (mode: 'enabled' | 'disabled') => void;
+    vi.mocked(kittyKeyboardMode).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const running = run(process.cwd());
+    expect(fake.rendered).toEqual([]);
+    finish('enabled'); await tick();
+    expect(fake.rendered[0]!.options['kittyKeyboard']).toEqual({ mode: 'enabled' });
+    (fake.rendered[0]!.element.props as { onExit(saved: boolean): void }).onExit(true);
+    expect(await running).toBe(true);
+  });
   it('defaults to Hive, preserves both drafts and leaves provider prefixes stable across switches', async () => {
     const providers = new ProviderRegistry();
     providers.register('p', new ScriptedProvider([textScript('first'), textScript('second')]));
     const session = await createSession({ cwd: tempWorkspace().dir, config: { ...config, ui: {} }, providers });
     const running = runInteractive(session);
+    await tick();
     const hive = fake.rendered[0]!.element as ReactElement<MissionControlProps>;
+    expect(fake.rendered[0]!.options['kittyKeyboard']).toEqual({ mode: 'enabled' });
     expect(hive.type).toBe(MissionControl);
     hive.props.inputDraft!.state = editorReducer(createEditor(), { type: 'set', text: '蜂群草稿' });
     hive.props.controller.submit('目标', '目标');
@@ -103,6 +118,7 @@ describe('screen lifecycle', () => {
   });
   it('honors launch overrides over the configured home', async () => {
     for (const home of ['chat', 'hive'] as const) {
+      vi.mocked(kittyKeyboardMode).mockResolvedValueOnce('disabled');
       const providers = new ProviderRegistry();
       providers.register('p', new ScriptedProvider([]));
       const session = await createSession({
@@ -111,7 +127,9 @@ describe('screen lifecycle', () => {
         providers,
       });
       const running = runInteractive(session, { home });
+      await tick();
       expect(fake.rendered.at(-1)!.element.type).toBe(home === 'hive' ? MissionControl : App);
+      expect(fake.rendered.at(-1)!.options['kittyKeyboard']).toEqual({ mode: 'disabled' });
       fake.rendered.at(-1)!.instance.unmount();
       await running;
     }
@@ -128,6 +146,7 @@ describe('screen lifecycle', () => {
     providers.register('p', new ScriptedProvider([]));
     const session = await createSession({ cwd: tempWorkspace().dir, config, providers });
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     const initialEvents = [...session.initialEvents];
     expect(app.type).toBe(App);
@@ -145,6 +164,7 @@ describe('screen lifecycle', () => {
     expect(vi.mocked(checkForUpdate).mock.calls[0]![0]!.signal!.aborted).toBe(true);
     const next = await createSession({ cwd: tempWorkspace().dir, config, providers });
     const reopened = runInteractive(next);
+    await tick();
     fake.rendered.at(-1)!.instance.unmount();
     await reopened;
     expect(checkForUpdate).toHaveBeenCalledTimes(2);
@@ -162,6 +182,7 @@ describe('screen lifecycle', () => {
     providers.register('p', new ScriptedProvider([]));
     const session = await createSession({ cwd: tempWorkspace().dir, config, providers });
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     fake.rendered[0]!.instance.unmount();
     await running;
@@ -175,6 +196,7 @@ describe('screen lifecycle', () => {
     providers.register('p', new ScriptedProvider([]));
     const session = await createSession({ cwd: tempWorkspace().dir, config, providers });
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     app.props.store!.addNotice('main', 'already printed');
     vi.spyOn(session, 'resume').mockRejectedValue(new Error('damaged log'));
@@ -206,6 +228,7 @@ describe('screen lifecycle', () => {
         }),
     );
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     app.props.controller!.resumeSession('next.jsonl');
     await tick();
@@ -225,6 +248,7 @@ describe('screen lifecycle', () => {
     await old.shutdown();
     const session = await createSession({ cwd, config, providers });
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     app.props.controller!.runCommand('/clear');
     await tick();
@@ -251,6 +275,7 @@ describe('screen lifecycle', () => {
     providers.register('p', new ScriptedProvider([]));
     const session = await createSession({ cwd: tempWorkspace().dir, config, providers });
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     expect(app.type).toBe(App);
     expect(app.props.fullScreen).toBe(true);
@@ -292,6 +317,7 @@ describe('screen lifecycle', () => {
     providers.register('p', new ScriptedProvider([]));
     const session = await createSession({ cwd: tempWorkspace().dir, config, providers });
     const running = runInteractive(session);
+    await tick();
     const app = fake.rendered[0]!.element as ReactElement<AppProps>;
     app.props.controller!.runCommand('/provider');
     await tick();
