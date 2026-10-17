@@ -115,6 +115,8 @@
 
 `session/hive-restore.ts` 从来源 run 的主日志及 `agents/*.jsonl` 配对 spawn_agent 调用与成功结果，得到 parentId、role、brief、taskId 和 spawnTurn，孙辈继承父的 Queen spawnTurn。header 给出模型与开始时间，最后成功 report 或 turn/end 推导 done / failed / cancelled；自动报告从 Hive 黑板 `/reports/<id>` 恢复，partial 对应 done 成员状态，缺 Hive 记录时 max-steps 仍推导为 partial；无结束记录视为 cancelled。缺少 spawn 时按 id 前缀推角色并归属 Queen，损坏子日志跳过。父链计算 depth 和 children，不恢复 worktree。分叉链沿原目录读取，不能改读新目录的空 agents。
 
+图引擎派发没有 spawn_agent 调用，恢复时还从 `/mission/plan` v2 的 attempts 读取 agentId、kind、spawnTurn，结合任务的 role / agent / task 重建 parentId、taskId 和 brief；review 尝试为 critic。旧 attempts 缺 spawnTurn 时用 at 与 Queen turn/start 对齐，缺角色记录仍按 id 前缀推断。已回退并从图中移除的引擎成员，按子日志创建时间与 Queen 的 rewind 边界过滤，不能作为孤儿重现。非终态图任务没有 live runtime 时改为 interrupted，写入同一黑板日志，不自动启动。retry:true 明确重开后才允许再次调度。
+
 恢复成员只进入 UI 合并树与历史 view，live 同名数据优先，不放入 supervisor recs，不占 maxAgents，也不可路由、暂停、取消或合并。id 序号同时读取来源日志与恢复成员，回退不降低水位。费用仍按原模型与事件计价，来源主日志和子日志只观察一次，回退不退款。
 
 ## 权限与检查点
@@ -353,6 +355,8 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 | 文件 | 作用 |
 |---|---|
 | `supervisor.ts` | agent 树：派生、等待、取消、合并，以及子 agent 的 boundary 钩子 |
+| `graph.ts`、`graph-runner.ts` | 纯图校验、状态推导、scope 冲突规划；运行时派发、续做、评审与决策点等待 |
+| `verify.ts`、`scope.ts` | 已提交工具事件的验证门禁；按实时图 scope 收紧写入范围 |
 | `tools.ts` | 蜂群工具和角色守卫 `roleGuardHook` |
 | `bus.ts`、`mailbox.ts` | 消息路由、限流、去重；收件箱和唤醒 |
 | `board.ts` | 黑板 |
@@ -383,20 +387,47 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 - 只有 question、answer、steer、alert 和 report 会唤醒等待中的 agent，其他消息在下一个 step 边界送达。
 - 每个发送者每分钟最多 30 条，hop 最多 4，按 `sha1(from|kind|subject|body)` 在最近 200 条中去重。
 - 黑板是版本化键值存储，键形如 `/mission/auth/api-contract`。`board_write` 带 `expect_version` 时做 CAS，版本不匹配返回 `{ok: false, current: <版本号>}`。订阅者只收到"某个键已更新"的通知，正文需要用 `board_read` 拉取，这样通信内容不会自动塞进每个 agent 的上下文。成功写入追加 Hive 日志，恢复时整体重建，恢复动作不通知订阅者。
+- `/colony/notes/<slug>` 最多两行；派生时按时间选择最近十条（同毫秒按写入顺序），每条约 240 字符、总计约 2400 字符，作为 Colony notes 追加到首条 user 角色卡。system 和工具 schema 不变。`topic:<task id>` 解析到同 taskId 的活跃成员。
 
 ### 工具
 
 | 工具 | 行为 |
 |---|---|
-| `spawn_agent({role, task, task_id?, refs?, model?, reasoning_effort?, isolation?})` | 派生子 agent，返回 agentId，task_id 用于计划关联 |
+| `plan_tasks({mode, tasks})` | 只有 Queen 可用；replace / update 可执行任务图，校验依赖、路由、只读 mission 与字段；更新 scope / verify、cancel 或 retry |
+| `run_tasks({ids?, timeout_s?})` | 只有 Queen 可用，plan 模式拒绝；启动自动调度，阻塞等待 complete / merge / failed / message / timeout |
+| `spawn_agent({role?, agent?, task, task_id?, refs?, model?, reasoning_effort?, isolation?, verify?, continue_from?})` | 派生或续做子 agent，返回 agentId；task_id 用于计划关联，verify 是 done 门禁 |
 | `send_message({to, kind, subject, body, refs?, reply_to?})` | 发送消息；超限、路由不通或重复时返回原因 |
 | `await_agents({ids?, mode, timeout_s})` | 阻塞等待子 agent（默认等全部，超时 1800 秒），等待期间不发请求。返回 `{reason, reports, pending}` |
 | `report({status, summary, refs?})` | 向父 agent 报告，同时写入黑板 `/reports/<id>`。每个 agent 只能 report 一次，工具结果会要求模型结束本轮，但不强制。status 为 done、failed、partial 或 changes_requested |
 | `merge_worktree({agentId, discard?})` | 由直接上级在子 agent report 之后调用，合并或丢弃它的 worktree |
 | `board_write`、`board_read`、`board_list`、`board_watch` | 黑板操作 |
-| `agents_status` | 查看 agent 树和状态 |
+| `agents_status` | 查看 agent 树、进度和紧凑图状态 |
 | `configure_swarm({models})` | 只有 Queen 可用，为未锁定的角色设置默认模型 |
 | `task({prompt, role, task_id?, model?, reasoning_effort?})` | 派生一个一次性的 worker 或 scout，同步等待报告，支持计划关联 |
+
+### 可执行任务图
+
+图的唯一持久状态是黑板 `/mission/plan` 的 `{version:2,owner:"main",tasks:[...]}`。任务定义含 id、title、role / agent、task、acceptance、dependsOn、scope、verify、review、retries 及可选路由和隔离；运行字段为 state、attempts（agentId、kind、status、at、spawnTurn）、note，以及显式重开后的重试预算起点 retryBase。沿用 Hive board 日志，不新增记录类型。激活后 board_write 拒绝直接覆盖此键，所有成员的工具列表仍在启动时一次固定。
+
+`graph.ts` 只做原子校验、依赖无环检查（返回环路径）、并行层摘要和状态推导；`graph-runner.ts` 只保留本 turn 的调度开关、串行回调链和返回事件游标，每次决策从黑板读取图。plan_tasks 校验完整更新后才取消成员或写板。未开始任务可改定义；已开始任务只允许放宽 scope、改 verify 或 cancel / retry。scope 的放宽以保留原 glob、追加 glob 或覆盖目录 `/**` 证明，不尝试任意 glob 的包含性求解。
+
+状态为 pending → ready → running → reviewing（可选）→ awaiting_merge（独立 worktree 有改动时）→ done；失败用尽 retries 后 failed，下游固定点传播 blocked，主动取消为 cancelled，恢复时无活跃成员的非终态为 interrupted。failed / cancelled / interrupted / blocked 只在 Queen retry:true 时重开；下游不擅自复活。重开保留 attempts，重置重试预算起点。
+
+首次 run_tasks 启用本 turn 调度，每次成员收尾、更新或合并后尝试派发 ready 任务。任务直接归属 Queen，复用 spawn 的 profile、用户锁定角色模型（含 inherit）、provider 信任、maxAgents 和 maxDepth 检查；上限阻挡时保留 ready 并写 note。并发 writer 计入活跃手工成员且不超过 mission n；scope 冲突只让任务顺延，不生成依赖边。picomatch 负责实际路径匹配；并行冲突使用静态 glob 目录前缀保守判断，缺 scope 视为可能覆盖全部，复杂模式可能降低并行度。下游首条角色卡附每个上游约 1200 字符报告摘要和 `/reports/<id>` refs，说明上游改动已合并到它的基线。
+
+等待使用 ActiveClock，用户交互暂停计时，中断抛 AbortError 且不消费报告。决策点为：关注任务全部终态 complete；有 awaiting_merge 能解锁待派发下游、或图中没有 running / reviewing 时 merge；关注任务最终失败 failed；收到 question / answer / alert / steer 或用户插话 message；预算耗尽 timeout 并附 steps / lastActivityAt。等待使用状态和消息监听，不轮询、不发模型请求。run_tasks 返回后仍继续调度，Queen turn/end 或等待中断关闭派发。最终失败发 alert，awaiting_merge 和全图终态发 info。
+
+引擎不修改 Queen 工作区。merge_worktree 仍是 edit 类工具，沿用权限、diffstat 审批和 Queen 检查点。成功合并把任务置 done，自动解锁下游；discard 置 failed 并阻塞下游。无改动 writer、共享工作区 writer 和只读任务直接完成。rewind 仍要求全体空闲，按 Hive 日志恢复黑板后重载引擎，丢弃旧调度游标，费用不退还。
+
+### 验证、续做与任务评审
+
+`VerifyGate` 观察成员 committer 的已提交 tool/call 与配对 tool/result，记下成功 bash 命令，以结果 metadata.command 为实际执行内容，避免把 hook 改写前的参数当成证据。结果必须非错误且 metadata.exitCode 严格为 0；后台启动不算验证完成。用现有 bash tokenizer 规范化引号外空白，完整匹配 verify，或用 parseCommand 的顶层分段匹配（包含子 shell 时不记录分段）。整条复合命令必须成功。写类工具和无法确认只读的 shell 操作保守清除已有凭据；声明的 verify 本身视为检查，多个自定义检查可依次累积。门禁自己不执行命令，所有操作仍经过权限、检查点和原有日志。同批工具结果按模型顺序连续完成即提交，使后续 report 看见本批写入和验证；并发结果仍保持模型顺序，中断为未执行调用补配对结果。report done 缺验证时返回工具错误，partial / failed / changes_requested 不受限制；无 report 的自动 done 缺验证时降为 partial，并标注“未完成验证”。实时图 verify 更新立即影响后续报告判定。有效 report 后守卫拒绝后续写入，避免报告通过后继续修改。
+
+续做要求目标是直接下级、已 report、停止运行且未合并、丢弃或交接。原 runtime 完成日志收尾、释放租约之后，新 runtime 接管同一 worktree；元数据 agentId 改为新成员，路径和基线不变，原成员清除 worktree 所有权。新的 services、执行根目录、worktree 守卫和文件租约按接管目录装配，角色卡携带旧报告、未完成 todo、最多三十条改动路径及“在已有改动上继续，不要从头开始”。共享目录也支持手工续做。图遇到 partial / failed 在 retries 内自动重试，有 worktree 改动时接管，否则重新派发；主动取消不重试。
+
+writer 完成且有改动、review 开启时，critic 直接借用 writer 的 cwd / worktree（不创建副本，不接管所有权），按基线提交和验收标准只读审查并执行 verify。critic 的执行请求仍经过只读角色和普通权限链。changes_requested 在轮数内令 writer 续做、修正后再评审；done 进入待合并。轮数耗尽或无法完成评审时标记“有未解决的评审意见”，交给 Queen 决定。review:true 为两轮，数值为 1–3；失败重试与评审修正分别计数，所有派生都占 maxAgents。
+
+子 agent preExecute 链为用户 PreToolUse → worktree 守卫 → scope 守卫 → 角色守卫 → profile 守卫 → 报告后写入守卫 → 权限 → 租约 → 检查点。scope 回调每次读当前图，按成员 cwd 映射到 Queen cwd 的相对路径，解析符号链接后用 picomatch 检查有明确目标的 edit 类写入；多文件工具的逐目标授权也走此链。越界要求向 parent 申请放宽，bash 不做 scope 分析。守卫只能拒绝，不能绕过 deny、plan 或只读角色。
 
 ### 防失控
 
@@ -424,7 +455,7 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 
 ### 策略与模型路由
 
-策略（`strategies.ts`）是 Queen 简报中的 playbook，不是写死的编排流程，所有协作走同一套工具。内置 auto（默认）、fanout、best-of-n、critique（最多 3 轮）、research。`renderBrief` 按 missionId、goal、strategy、n、readOnly 和 playbook 拼接 `prompts.ts` 中的固定结构；英文共享提示词和角色卡要求用用户的语言回复，报告固定为 RESULT / CHANGES / VERIFY / RISKS / BOARD。
+策略（`strategies.ts`）是 Queen 简报中的 playbook。auto / fanout 指引使用带 scope、verify 的任务图，critique 以任务 review 落实最多三轮的评审修正；实际依赖调度在图引擎执行。best-of-n 保持手工 spawn / await 候选和 judge，research 只派 scout，可图或手工。小任务或耦合紧密时自行完成，plan 模式提交计划后停止。`renderBrief` 按 missionId、goal、strategy、n、readOnly 和 playbook 拼接 `prompts.ts` 中的固定结构；英文共享提示词和角色卡要求用用户的语言回复，报告固定为 RESULT / CHANGES / VERIFY / RISKS / BOARD。
 
 YAML 兼容 `~/.roast/templates/` 和 `.roast/templates/`，新增同级 `strategies/`，同一层内同名策略优先。字段为 name、description、playbook（兼容 prompt）、可选 n / readOnly，支持 `{{goal}}` 和 `{{n}}`；不合法文件跳过。未受信任的项目不能覆盖已有同名策略。`templates.ts` 只保留旧接口适配，生产任务入口用 MissionInput。`swarm.strategy` 默认 auto，`swarm.n` 默认 3。
 

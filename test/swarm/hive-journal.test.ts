@@ -50,3 +50,21 @@ it('degrades safely when the journal cannot be written', () => {
   expect(() => journal.append({ v: 1, type: 'partial', turn: 1, agentId: 'main', text: 'kept', at: '' })).not.toThrow();
   expect(journal.state().partials[0]?.text).toBe('kept');
 });
+
+it('同毫秒更新的 colony notes 在日志恢复和回退后保持最近写入顺序', () => {
+  const journal = new HiveJournal(tempWorkspace().dir);
+  const board = new Blackboard(undefined, () => 1);
+  let turn = 1;
+  board.onWrite((entry) => journal.append({ v: 1, type: 'board', turn, entry }));
+  board.write('/colony/notes/a', 'first', { author: 'w1' });
+  board.write('/colony/notes/b', 'second', { author: 'w2' });
+  turn = 2;
+  board.write('/colony/notes/a', 'updated', { author: 'w1' });
+  const restored = new Blackboard();
+  restored.restore(journal.state().board);
+  expect(restored.recent('/colony/notes', 10)).toEqual(board.recent('/colony/notes', 10));
+  expect(restored.recent('/colony/notes', 10).map((e) => e.value)).toEqual(['updated', 'second']);
+  journal.append({ v: 1, type: 'rewind', toTurn: 2, at: '' });
+  restored.restore(journal.state().board);
+  expect(restored.recent('/colony/notes', 10).map((e) => e.value)).toEqual(['second', 'first']);
+});

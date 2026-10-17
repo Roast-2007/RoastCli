@@ -68,6 +68,7 @@ export interface AgentRuntimeDeps {
   /** 外层（CLI/UI）的中断信号 */
   signal?: AbortSignal;
   onPartial?(turn: number, text: string, at: string): void;
+  onEnqueue?(): void;
 }
 
 export class AgentRuntime {
@@ -122,6 +123,7 @@ export class AgentRuntime {
   enqueue(text: RuntimeInput): boolean {
     if (!this.active) return false;
     this.inbox.push(text);
+    this.deps.onEnqueue?.();
     return true;
   }
 

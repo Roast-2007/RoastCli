@@ -25,6 +25,7 @@ export interface WorktreeProvider {
   merge(wt: Worktree): Promise<MergeResult>;
   remove(wt: Worktree): Promise<void>;
   release?(wt: Worktree): Promise<void>;
+  transfer?(wt: Worktree, agentId: string): Promise<Worktree>;
 }
 
 export function wantsWorktree(mode: IsolationMode, role: AgentRole): boolean {

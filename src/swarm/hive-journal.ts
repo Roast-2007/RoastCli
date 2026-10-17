@@ -101,7 +101,10 @@ function history(records: readonly HiveRecord[]) {
 export function foldHive(records: readonly HiveRecord[]): HiveState {
   const folded = history(records),
     board = new Map<string, BoardEntry>();
-  for (const record of folded.boards) board.set(record.entry.key, record.entry);
+  for (const record of folded.boards) {
+    board.delete(record.entry.key);
+    board.set(record.entry.key, record.entry);
+  }
   return { board: [...board.values()], messages: folded.messages.slice(-50).map((record) => record.envelope), partials: folded.partials };
 }
 /** 主进程单写者；落盘失败仅降级，内存状态继续服务 UI 与模型。 */

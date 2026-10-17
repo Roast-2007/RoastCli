@@ -37,12 +37,12 @@ roast hive --strategy research --print "调研项目里的错误处理方式"
 | 策略 | 做法 |
 |---|---|
 | `auto`（默认） | Queen 按任务选择最轻的结构：自行完成、fanout、critique、best-of-n 或 research |
-| `fanout` | 分拆独立任务，写入范围分开；合并后按改动风险安排 critic |
+| `fanout` | 用任务图分拆独立任务，设置互不重叠的 scope、verify，风险较高的任务开启 review |
 | `best-of-n` | N 个 worker 独立实现同一目标，judge 比较和验证，合并胜者并丢弃其余方案 |
-| `critique` | worker 实现、Queen 合并、critic 评审，再修正，最多 3 轮 |
+| `critique` | 图任务开启 review，writer 实现后在原 worktree 评审、续做修正，最多 3 轮，再由 Queen 合并 |
 | `research` | N 个 scout 从互补角度只读调研，写黑板，由 Queen 汇总 |
 
-`swarm.strategy` 默认 `auto`；`swarm.n` 默认 3，`-n` 范围 2–8。`roast hive --list-strategies` 列出策略，`--list-templates` 仍可用。策略是交给 Queen 的指令，Queen 使用同一套协作工具执行，可以按实际情况调整。
+`swarm.strategy` 默认 `auto`；`swarm.n` 默认 3，`-n` 范围 2–8。`roast hive --list-strategies` 列出策略，`--list-templates` 仍可用。auto 和 fanout 通过任务图推进可拆分工作；best-of-n 保持手工派发候选和 judge，可给候选设置 verify；research 只派 scout，可用图或手工派发。小任务或耦合紧密时 Queen 仍可自行完成。
 
 `/strategy` 或点击 Deck 的策略标记先选择策略。fanout、best-of-n、research，以及 playbook 含 `{{n}}`（允许空格）或 YAML 定义了 n 的自定义策略，再选择 2–8 的并行数；Enter 或双击确认，Esc 返回策略列表。当前策略预选本会话的 n，其他策略优先用 YAML 的 n，否则沿用本会话的 n。auto、critique 直接确认并保留 n。
 
@@ -63,6 +63,41 @@ prompt: |
 
 也可以把 `prompt` 写成 `playbook`。`n` 是可选的策略默认并行数；`readOnly: true` 标记只读任务。只读任务运行期间，supervisor 拒绝派生 worker / lead，返回“本任务为只读调研”；Queen 自己的写请求仍由权限引擎判断。
 
+### 任务图
+
+Queen 用 `plan_tasks` 定义可执行任务图，supervisor 按依赖派发，等待期间不发模型请求。lead 继续使用 `spawn_agent` / `await_agents`，不能管理任务图。例如：
+
+```json
+{"mode":"replace","tasks":[
+  {"id":"api","title":"实现 API","role":"worker","task":"实现限流 API，保留现有调用约定","acceptance":"边界情况有测试","dependsOn":[],"scope":["src/api/**","test/api/**"],"verify":["pnpm test -- api"],"review":2,"retries":1},
+  {"id":"docs","title":"更新文档","role":"worker","task":"根据 API 的交接报告更新用法","dependsOn":["api"],"scope":["docs/**"],"verify":[]}
+]}
+```
+
+调用 `plan_tasks` 后用 `run_tasks({timeout_s:1800})` 启动调度并等待决策点，`ids` 可限定关注的任务。依赖全部完成才能派发；并发 writer 不超过 mission 的 n，scope 可能重叠的 writer 会顺延。上游报告摘要和完整报告引用自动进入下游角色卡，下游基线包含已合并的上游改动。缺少 scope 的 writer 保守顺延并给出警告。scope 重叠判断也采用保守规则，复杂 glob 可能减少并行度。
+
+| 状态 | 含义 |
+|---|---|
+| `pending` / `ready` | 待命（依赖未完成）/ 就绪（等待并发名额或领地） |
+| `running` / `reviewing` | 执行中 / 评审中 |
+| `awaiting_merge` | 已通过报告流程，等待 Queen 审阅合并 |
+| `done` | 完成，可解锁下游 |
+| `failed` / `blocked` | 重试用尽或改动被丢弃 / 上游失败或取消 |
+| `cancelled` / `interrupted` | 主动取消 / 恢复后没有活跃成员，需明确重试 |
+
+`run_tasks` 返回 `complete`（关注任务都进入终态）、`merge`（合并可解锁下游，或已无运行成员）、`failed`、`message` 或 `timeout`，并列出状态、最近事件、进度和建议。超时不表示任务失败，可以再次等待；等待用户审批或回答时计时暂停。收到问题、alert、steer 或用户插话会提前返回。最终失败发 alert 唤醒 Queen，待合并和图完成发 info。调度在 mission turn 结束时停止。
+
+引擎不会修改 Queen 的工作区。收到 `merge` 后，Queen 显式调用 `merge_worktree({agentId:"w3"})`，经原有权限、检查点和 diffstat 审批后合并，再自动派发下游。`discard:true` 使任务失败、下游阻塞；无改动 writer、共享工作区 writer 和只读任务通过报告后直接完成。
+
+- **更新与取消**：`plan_tasks({mode:"update",tasks:[{id:"api",cancel:true}]})` 取消活跃成员子树；下游变为 blocked。`retry:true` 可重开 failed / cancelled / interrupted / blocked，重新计算依赖，并开始新的重试预算；下游需要分别重开。replace 会拒绝仍有活跃成员的图。未开始的任务可修改定义，已开始的只允许放宽 scope 或修改 verify，两者立即生效。放宽 scope 可保留旧 glob 后添加新 glob，或替换为覆盖它的目录 `/**`。
+- **字段**：id 是 1–32 个字母、数字、下划线、点或连字符；依赖必须存在且无环。`agent` 选择自定义 profile，模型规则与手工派发相同。verify 最多 5 条，retries 为 0–3（默认 1），review 为 false、true（2 轮）或 1–3。scope 只给 worker / lead；只读 mission 拒绝 writer。
+- **验证门禁**：图的 verify 和 `spawn_agent` 的可选 verify 都要求成员在最后一次文件修改之后通过 bash 成功执行。已提交结果必须非错误且 `exitCode === 0`；按命令分词规范化空白后匹配完整命令，或匹配成功复合命令的顶层分段。缺少检查时 `report done` 被拒绝，无法完成应 report partial / failed 并说明原因。未 report 就结束且没有通过门禁，自动报告降为 partial 并注明“未完成验证”。门禁本身不执行命令；声明的 verify 视为检查，其他无法确认只读的 shell 操作会保守清除已有验证凭据。提交有效 report 后不能继续写入，由上级安排续做。
+- **续做与评审**：failed / partial 可按 retries 自动重试，有未合并 worktree 改动时接管原目录，携带前次报告、待办和文件列表。手工 `spawn_agent({role:"worker",task:"补齐验证",continue_from:"w3",verify:["pnpm test"]})` 也可续做已停止且已报告的直接下级；已合并、丢弃或交接的成员不能再续做。开启 review 后 critic 在 writer 目录只读审查相对基线的改动，changes_requested 自动交给续做 writer，修正后再次评审。轮数用尽仍有问题时标记“有未解决的评审意见”，交给 Queen 决定。
+- **领地**：scope 是相对 Queen cwd 的 glob。edit、write、multi_edit 等有明确路径的写入会被守卫检查；越界时应向 parent 发 question，申请 Queen 放宽 scope。bash 不做 scope 检查，仍走普通权限和检查点；scope 不是 shell 沙箱，也不会覆盖 deny、plan 或只读角色限制。
+- **蜂群笔记**：把大家都会用到的构建命令、约定和坑写到 `/colony/notes/<slug>`，每条最多两行。新成员的首条角色卡自动附上最近 10 条，每条约 240 字符、总计约 2400 字符；详细材料另写黑板并引用。`topic:<任务 id>` 消息发送给该任务的活跃成员。
+
+图状态由引擎写在 `/mission/plan` 的 v2 JSON 中，激活后所有成员都不能用 board_write 覆盖它，必须使用 plan_tasks。
+
 ### Deck 与计划板
 
 以下尺寸均指扣除右侧留白和底部一行后的视口。宽度 ≥112 列时，Deck 是蜂群、任务、信号三栏；70–111 列保留蜂群与任务，把信号放在中栏第 4 页；<70 列只显示一栏，用 `[` / `]` 切换蜂群、计划、输出、改动、信号。高度 <12 行隐藏头部，<8 行只保留摘要、输入和状态栏。默认空闲画布显示发起任务、Queen 派发成员、查看结果与指挥成员的三步说明；恢复会话时还显示最近任务。
@@ -78,7 +113,7 @@ prompt: |
 
 中屏插入信号页后，消息、黑板、用量依次为 `5`、`6`、`7`。改动页打开时才读取 git，切页可中断，结果缓存到成员下一次状态变化，不修改索引、HEAD 或文件。大型 diff 会截断。
 
-计划格式为 `{"tasks":[{"id":"t1","title":"实现限流","role":"worker","acceptance":"测试通过","dependsOn":[]}]}`，也接受顶层数组。只有 id 和非空标题必需，数字 id 会转为字符串，标题可用 task、name、description 代替；无效或重复任务单独跳过。Queen 派发时传 `task_id`，Deck 按成员的 `taskId` 关联任务并推导状态，不需要 Queen 反复改写计划。头行显示 id、成员、状态和已缓存的 `+增 −删`；标题按内宽换行，小窗格最多三行，超出显示“Enter 展开”。
+计划页读取任务图的新状态，头行显示成员尝试序号（如 `w4#2`）、未满足的依赖（如 `← t1`）和已缓存的 `+增 −删`，续做不重复累加同一 worktree 的统计。详情还显示 scope、verify、评审轮数、每次尝试的成员与状态、依赖状态和 note。标题按内宽换行，小窗格最多三行，超出显示“Enter 展开”。旧的展示计划 `{"tasks":[{"id":"t1","title":"实现限流","role":"worker","acceptance":"测试通过","dependsOn":[]}]}` 和顶层数组仍可读取：数字 id 转为字符串，标题接受 task、name、description，无效或重复条目跳过，状态按手工派发时的 task_id 推导。
 
 任务区聚焦时按 Enter，或双击计划 / 待办行，展开整宽计划详情。详情完整显示标题、验收、依赖、关联成员和报告前三行，随后显示 Queen 与所有成员的完整待办；双击任务进入时将该任务头行置顶。按 Esc 返回原页签、成员与滚动位置，双击成员行切到其输出，双击其他行返回计划。详情保留输入框、排队行、审批和状态栏，使用与全屏输出相同的滚动按键与滚轮；窄屏可用，高度 <8 行不能进入。计划页下方显示 Queen 和选中成员的待办、完成数量；进行中项目优先显示 activeForm，完成项目弱化。没有计划也能查看待办，`/todo` 继续可用。黑板、计划和工具结果中的待办随会话恢复。
 
@@ -139,9 +174,9 @@ prompt: |
 
 | 角色 | 职责 |
 |---|---|
-| Queen | 主 agent，负责整个任务的规划、整合、验证与最终答复 |
-| lead | 负责一个子目标，可以继续派生 worker |
-| worker | 按任务范围实现和验证 |
+| Queen | 主 agent，定义任务图、处理调度决策点、审阅合并、验证与最终答复 |
+| lead | 负责一个子目标，用 spawn / await 继续派生 worker，不能管理 Queen 的任务图 |
+| worker | 在 scope 内实现，完成 verify 门禁后报告；必要时在原 worktree 续做 |
 | scout | 只读调研，报告证据和不确定性 |
 | critic | 只读评审，按严重程度列出问题和修正建议 |
 | judge | 只读比较候选方案，返回评分和胜者理由 |
@@ -210,7 +245,7 @@ scout、critic 和 judge 不能直接修改文件。它们执行的命令中，�
 
 ### 限制
 
-- `swarm.maxAgents`：一次会话最多派生的 agent 数（包括已结束的），默认 12。
+- `swarm.maxAgents`：一次会话最多派生的 agent 数（包括已结束、重试、续做和评审成员），默认 20。达到上限的图任务保持 ready 并解释原因。
 - `swarm.maxDepth`：最大层级，默认 3。
 - `maxSteps`：主会话 / Queen / Chat 每 turn 的模型步骤上限，默认 100。
 - `swarm.maxSteps`：子 agent 每 turn 的模型步骤上限，默认 150，与主会话独立。
@@ -219,9 +254,11 @@ scout、critic 和 judge 不能直接修改文件。它们执行的命令中，�
 
 接近步骤上限时模型会收到收尾提醒，最后一步要求子 agent 调用 report，主会话给出当前结论。子 agent 未 report 就耗尽步骤时，自动生成 partial 报告，包含停止原因、最后说明、未完成待办和 worktree 改动文件，保留成果供审阅或续做。`await_agents` 超时表示仍在运行，会返回步骤、最近活动、工具和等待原因；可以继续等待或发消息询问。
 
-供应商的 `maxConcurrency` 是主会话和蜂群共享的并发上限，默认是 16 和 `maxAgents + 1` 中较小的一个。实际并发从最多 4 个开始，遇到 429 减半并遵守 `retry-after`，连续成功 10 次后加 1。等待中的 agent 不占用并发名额。
+供应商的 `maxConcurrency` 是主会话和蜂群共享的并发上限，默认是 16 和 `maxAgents + 1` 中较小的一个，默认配置下为 16。实际并发从最多 4 个开始，遇到 429 减半并遵守 `retry-after`，连续成功 10 次后加 1。等待中的 agent 不占用并发名额。
 
 ### Hive 会话恢复
+
+v2 任务图及 attempts 随黑板恢复，图派生的成员也恢复 taskId、parentId 和输出。没有活跃成员的非终态任务标记 interrupted，不会自动重新执行；Queen 用 plan_tasks update 的 retry:true 明确继续。历史成员仍不恢复为可执行 runtime，也不能直接合并它的旧 worktree；保留目录可供检查。回退从对应轮次的黑板重新加载图；有活跃成员时仍拒绝回退。旧格式展示计划继续可读。
 
 `roast -c` 或恢复指定日志会重放 Queen 和成员输出、成员树与终态，并恢复黑板（含计划板）、最近 50 条消息及中断文本。恢复出有效计划时 Deck 默认打开计划页，否则有最近任务时选中 Queen 打开输出页并跟随底部。旧版 0.5.0 的成员和输出可从主日志与子日志推导；没有 `hive.jsonl` 时，黑板、消息和中断文本为空。损坏的子日志跳过，不影响主会话。
 

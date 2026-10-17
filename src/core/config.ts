@@ -121,7 +121,7 @@ export const ConfigSchema = z.object({
       n: z.number().int().min(2).max(8).default(3),
       models: z.record(z.enum(['queen', 'lead', 'worker', 'scout', 'critic', 'judge']), z.string()).optional(),
       efforts: z.record(z.enum(['queen', 'lead', 'worker', 'scout', 'critic', 'judge']), ReasoningEffortSchema.nullable()).optional(),
-      maxAgents: z.number().int().min(1).max(64).default(12),
+      maxAgents: z.number().int().min(1).max(64).default(20),
       maxDepth: z.number().int().min(1).max(5).default(3),
       maxSteps: z.number().int().positive().default(150),
       /** 单个子 agent 的运行时长上限（分钟） */

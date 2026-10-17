@@ -204,9 +204,12 @@ export async function assembleSession(input: AssemblyInput): Promise<Session> {
     journal.state().messages,
   );
   swarm.board.restore(journal.state().board);
+  swarm.currentTurn = opened.initialHistory.turn;
+  swarm.tasks.reload(!!opts.resumeLogPath);
   core.services.set(SWARM_KEY, { supervisor: swarm, agentId: 'main' });
   const inputGuard = chainInputGuards(opts.extensions?.inputGuard, core.hooks.inputGuard);
   const loop = new AgentRuntime({
+    onEnqueue: () => swarm.tasks.userMessage(),
     providers: input.providers,
     modelRef: input.ref,
     tools: input.tools,
@@ -487,6 +490,7 @@ async function rewind(p: ApiParts, turn: number) {
   p.journal.append({ v: 1, type: 'rewind', toTurn: turn, at: new Date().toISOString() });
   p.swarm.board.restore(p.journal.state().board);
   const removed = p.swarm.removeEndedFrom(turn);
+  p.swarm.tasks.reload();
   for (const member of p.members) if (member.spawnTurn !== undefined && member.spawnTurn >= turn) removed.push(member.info.id);
   p.members = p.members.filter((member) => !removed.includes(member.info.id));
   for (const listener of p.rewindListeners) listener(removed);

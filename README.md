@@ -6,7 +6,7 @@
 
 - 支持 DeepSeek、Kimi、通义千问、智谱、OpenAI、Claude、Gemini 等供应商，也能接入任意 OpenAI 兼容或 Anthropic 协议的端点。模型列表自动获取，用 `/model` 随时切换模型和推理强度。
 - 旧的工具输出会折叠成占位符而不是直接删除，模型需要时可以用 `recall` 取回原文。上下文压缩尽量不破坏供应商的前缀缓存，`/cost` 可以按 turn、agent 和模型查看费用。
-- Hive：Queen 按 auto、fanout、best-of-n、critique 或 research 策略组织任务，把工作分给 Lead、Worker 和只读专家。在 git 仓库里，写代码的 agent 各用独立的 worktree，报告后由上级审阅合并。
+- Hive：Queen 定义任务图，蜂群按依赖和领地自动派发、交接结果、验证、续做与评审，共享成员发现的知识。在 git 仓库里，writer 使用独立 worktree，改动仍由 Queen 审阅并显式合并；也支持 best-of-n 候选比较和只读调研。
 - 每个 turn 第一次改文件前自动打快照，`/rewind` 可以同时回退文件和对话。`roast -c` 继续上次的会话。
 - 五种权限模式，可以按规则放行或拒绝命令。「帮我审批」在本地离线判断风险：常规操作自动放行，`git push`、删除工作区外文件这类高风险操作 10 秒内等你确认，没回复就拒绝。高危命令即使在 yolo 模式下也要你确认。
 - 支持 skills、MCP、hooks、长期记忆、代码检索、网页搜索和读取图片，内置 TS/JS 的引用查找和跨文件重命名。

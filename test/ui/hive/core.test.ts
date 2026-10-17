@@ -115,4 +115,35 @@ describe('Hive projection boundaries', () => {
     const entry = { provider: 'p', model: 'm', agent: 'main', turn: 1, usage: emptyUsage(), cost: null, kind: 'generation' as const };
     expect(missionUsage([entry], 1, [])[0]!.text).toContain('未知');
   });
+  it('按 spawnTurn 纳入没有 spawn_agent 工具记录的图成员及其用量', () => {
+    let view = mission();
+    const members = [
+      { ...agent('w1'), spawnTurn: 1 },
+      { ...agent('c2'), role: 'critic' as const, spawnTurn: 1 },
+      { ...agent('old'), spawnTurn: 0 },
+    ];
+    expect(missionChildren(view, members).map((a) => a.id)).toEqual(['w1', 'c2']);
+    expect(missionPhase(view, members)).toBe('执行中');
+    view = pushItems(view, { kind: 'turn-summary', reason: 'completed', durationMs: 1, usage: emptyUsage() });
+    expect(missionChildren(view, members).map((a) => a.id)).toEqual(['w1', 'c2']);
+    const entries = members.map((a) => ({
+      provider: 'p',
+      model: 'm',
+      agent: a.id,
+      turn: 1,
+      usage: { ...emptyUsage(), input: 10 },
+      cost: 1,
+      kind: 'generation' as const,
+    }));
+    const lines = missionUsage(
+      entries,
+      1,
+      missionChildren(view, members).map((a) => a.id),
+    )
+      .map((l) => l.text)
+      .join('\n');
+    expect(lines).toContain('$2.000000');
+    expect(lines).toContain('c2');
+    expect(lines).not.toContain('old');
+  });
 });

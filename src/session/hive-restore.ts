@@ -6,6 +6,7 @@ import type { BoardEntry } from '../swarm/board.js';
 import type { AgentInfo, AgentRole, Report } from '../swarm/types.js';
 import type { LogHeader, SessionEvent } from './events.js';
 import { loadRunLog } from './projection.js';
+import { PLAN_KEY, readGraph } from '../swarm/graph.js';
 
 export interface RestoredMember {
   info: AgentInfo;
@@ -102,8 +103,40 @@ export function restoreHiveMembers(
     }
   };
   scan('main', mainEvents);
+  const graph = readGraph(board.find((entry) => entry.key === PLAN_KEY)?.value);
+  for (const task of graph?.tasks ?? [])
+    for (const attempt of task.attempts) {
+      if (spawns.has(attempt.agentId)) continue;
+      const start = mainEvents
+        .filter((e): e is Extract<SessionEvent, { type: 'turn/start' }> => e.type === 'turn/start' && Date.parse(e.at) <= attempt.at)
+        .at(-1);
+      const turn = attempt.spawnTurn ?? start?.turn;
+      spawns.set(attempt.agentId, {
+        id: attempt.agentId,
+        parentId: graph!.owner,
+        role: attempt.kind === 'review' ? 'critic' : task.role,
+        profile: attempt.kind === 'review' ? undefined : task.agent,
+        brief: task.task,
+        taskId: task.id,
+        spawnTurn: turn,
+      });
+      seenIds.add(attempt.agentId);
+    }
+  // Engine spawns have no spawn_agent call. A rewound attempt may no longer be on the board;
+  // use its log header and Queen turn intervals to avoid resurrecting it as an orphan.
+  const rewoundEngineIds = new Set<string>();
+  for (const [id, log] of logs) {
+    if (spawns.has(id) || seenIds.has(id)) continue;
+    const created = Date.parse(log.header.createdAt);
+    const start = mainEvents
+      .filter((e): e is Extract<SessionEvent, { type: 'turn/start' }> => e.type === 'turn/start' && Date.parse(e.at) <= created)
+      .at(-1);
+    if (start && mainEvents.some((e) => e.type === 'rewind' && e.toTurn <= start.turn && Date.parse(e.at) >= created))
+      rewoundEngineIds.add(id);
+  }
   const visited = new Set<string>();
   const scanChild = (id: string) => {
+    if (rewoundEngineIds.has(id)) return;
     if (visited.has(id)) return;
     visited.add(id);
     const log = logs.get(id);
@@ -124,6 +157,7 @@ export function restoreHiveMembers(
   for (const id of logs.keys()) if (!referenced.has(id)) scanChild(id);
   const result: RestoredMember[] = [];
   for (const [id, log] of logs) {
+    if (rewoundEngineIds.has(id)) continue;
     if (seenIds.has(id) && !spawns.has(id)) continue;
     // 已回退的上级子树整体隐藏，不能把孙辈作为孤儿恢复。
     if (

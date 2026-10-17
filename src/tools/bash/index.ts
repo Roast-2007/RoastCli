@@ -79,9 +79,9 @@ export const bashTool = defineTool({
       }
       case 'exited': {
         const body = truncateOutput(outcome.output);
-        const exitLine =
-          outcome.code !== null ? `Exit code: ${outcome.code}` : `Terminated by signal: ${outcome.signal ?? 'unknown'}`;
+        const exitLine = outcome.code !== null ? `Exit code: ${outcome.code}` : `Terminated by signal: ${outcome.signal ?? 'unknown'}`;
         return textResult(`${body}${body.endsWith('\n') || body === '' ? '' : '\n'}${exitLine}`, {
+          command: args.command,
           exitCode: outcome.code ?? undefined,
           signal: outcome.signal ?? undefined,
         });

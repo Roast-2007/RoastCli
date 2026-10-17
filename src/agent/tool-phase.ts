@@ -1,5 +1,5 @@
 /**
- * 工具阶段：提交 tool/call → 调度执行（事件实时流给 UI）→ 按模型顺序提交 tool/result。
+ * 工具阶段：提交 tool/call → 调度执行；连续已完成的结果按模型顺序立即提交。
  * 调度本身（并发安全批量、合成中断结果）见 tool-calls.ts。
  */
 import { AsyncQueue } from '../core/async-queue.js';
@@ -43,7 +43,39 @@ export async function* runToolPhase(calls: ToolCallBlock[], env: ToolPhaseEnv): 
     env.commit({ type: 'tool/call', turn, step, at: env.now(), callId: c.id, name: c.name, args: c.args });
   }
   const queue = new AsyncQueue<UiEvent>();
-  const done = executeToolCalls(calls, env.registry, env.ctx, (e) => queue.push(toUiEvent(e)), env.hooks).then(
+  const completed = new Map<string, ToolCallOutcome>();
+  let committed = 0;
+  const commitResult = (o: ToolCallOutcome) =>
+    env.commit({
+      type: 'tool/result',
+      turn,
+      step,
+      at: env.now(),
+      callId: o.callId,
+      name: o.name,
+      isError: o.result.isError ?? false,
+      content: o.result.content,
+      durationMs: o.durationMs,
+      ...(o.result.metadata ? { metadata: o.result.metadata } : {}),
+    });
+  const done = executeToolCalls(
+    calls,
+    env.registry,
+    env.ctx,
+    (e) => {
+      if (e.type === 'end') {
+        completed.set(e.outcome.callId, e.outcome);
+        // A following report must see committed writes/verification from this same tool batch.
+        while (committed < calls.length && completed.has(calls[committed]!.id)) {
+          const id = calls[committed++]!.id;
+          commitResult(completed.get(id)!);
+          completed.delete(id);
+        }
+      }
+      queue.push(toUiEvent(e));
+    },
+    env.hooks,
+  ).then(
     (outcomes) => {
       queue.close();
       return outcomes;
@@ -57,19 +89,7 @@ export async function* runToolPhase(calls: ToolCallBlock[], env: ToolPhaseEnv): 
   done.catch(() => {});
   for await (const ev of queue) yield ev;
   const outcomes = await done;
-  for (const o of outcomes) {
-    env.commit({
-      type: 'tool/result',
-      turn,
-      step,
-      at: env.now(),
-      callId: o.callId,
-      name: o.name,
-      isError: o.result.isError ?? false,
-      content: o.result.content,
-      durationMs: o.durationMs,
-      ...(o.result.metadata ? { metadata: o.result.metadata } : {}),
-    });
-  }
+  // Unstarted calls receive synthetic abort results from the scheduler, without an end callback.
+  for (const o of outcomes.slice(committed)) commitResult(o);
   return outcomes;
 }

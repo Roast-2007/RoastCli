@@ -15,6 +15,73 @@ const title = '实现完整的中文计划标题并保留每个宽字符'.repeat
 const value = JSON.stringify({ tasks: [{ id: 't1', title, acceptance: '验收条件'.repeat(30), dependsOn: ['first', 'second'] }] });
 
 describe('计划解析与预换行', () => {
+  it('v2 计划展示全部新状态、续做序号、依赖状态和门禁详情，统计不重复累加旧尝试', () => {
+    const states = ['pending', 'ready', 'running', 'reviewing', 'awaiting_merge', 'done', 'failed', 'blocked', 'cancelled', 'interrupted'];
+    const labels = ['待命', '就绪', '执行中', '评审中', '待合并', '完成', '失败', '阻塞', '已取消', '已中断'];
+    const plan = JSON.stringify({
+      version: 2,
+      owner: 'main',
+      tasks: states.map((state, i) => ({
+        id: `t${i}`,
+        title: `任务${i}`,
+        role: 'worker',
+        task: '自包含说明',
+        state,
+        scope: ['src/**'],
+        verify: ['pnpm test'],
+        review: true,
+        dependsOn: i === 2 ? ['t0'] : [],
+        attempts:
+          i === 2
+            ? [
+                { agentId: 'w1', kind: 'work', status: 'partial', at: 1 },
+                { agentId: 'w4', kind: 'continue', status: 'running', at: 2 },
+              ]
+            : [],
+        note: '状态原因',
+      })),
+    });
+    const ui = createUiStore().getState();
+    const agent = {
+      id: 'w1',
+      role: 'worker' as const,
+      parentId: 'main',
+      depth: 1,
+      state: 'done' as const,
+      brief: 'task',
+      model: 'p:m',
+      children: [],
+      startedAt: 1,
+      taskId: 't2',
+    };
+    ui.meta.swarm = [agent, { ...agent, id: 'w4' }];
+    ui.meta.diffs = {
+      w1: { key: 'w1', result: { stat: '', diff: '', files: 1, added: 10, removed: 4 } },
+      w4: { key: 'w4', result: { stat: '', diff: '', files: 1, added: 12, removed: 5 } },
+    };
+    const page = planPageLines(plan, ui, 'main', 100, false)
+      .map((l) => l.text)
+      .join('\n');
+    for (const label of labels) expect(page).toContain(label);
+    expect(page).toContain('w4#2');
+    expect(page).toContain('← t0');
+    expect(page).toContain('+12 −5');
+    expect(page).not.toContain('+22');
+    const details = planDetailLines(plan, ui, 100, false)
+      .map((l) => l.text)
+      .join('\n');
+    for (const fragment of [
+      'scope：src/**',
+      'verify：pnpm test',
+      '评审轮数：2',
+      'w1#1 · work · partial',
+      'w4#2 · continue · running',
+      't0 待命：状态原因',
+      'note：状态原因',
+    ])
+      expect(details).toContain(fragment);
+    expect(planPageLines(plan, ui, 'main', 32, true).every((l) => displayWidth(l.text) <= 32)).toBe(true);
+  });
   it('容忍缺字段、数字 id、数组顶层，跳过坏任务与重复 id', () => {
     expect(
       parsePlan(

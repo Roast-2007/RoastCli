@@ -42,6 +42,8 @@ import type { HiveJournal } from '../swarm/hive-journal.js';
 import { canonicalPath } from '../core/paths.js';
 import { DIAGNOSTICS_KEY, type DiagnosticsHost } from '../tools/lsp/diagnostics.js';
 import { profileGuard, type AgentProfile } from '../swarm/profiles.js';
+import { scopeGuardHook } from '../swarm/scope.js';
+import { isMutating } from '../ext/audit/checkpoints.js';
 
 export interface SwarmSetupInput {
   profiles?: Map<string, AgentProfile>;
@@ -122,6 +124,14 @@ export function setupSwarm(input: SwarmSetupInput): SwarmSetup {
     maxSteps: swarm.maxSteps,
     maxAgentMs: swarm.maxMinutes * 60_000,
     journal: input.journal,
+    planMode: () => input.engine.mode === 'plan',
+    mutates: (name, args) => {
+      try {
+        return isMutating(input.tools.get(name), args);
+      } catch {
+        return false;
+      }
+    },
     ...(swarm.worktrees === false ? {} : { worktrees: new WorktreeManager({ runId: input.mainLog.header.runId, home: roastHome() }) }),
     onAgentEvent: input.onAgentEvent,
     onSessionEvent: input.onSessionEvent,
@@ -164,8 +174,13 @@ export function setupSwarm(input: SwarmSetupInput): SwarmSetup {
           preExecute: [
             ...(input.prePermission ?? []),
             ...(worktree ? [worktreeGuardHook(worktree)] : []),
+            scopeGuardHook(() => supervisor.scopeFor(id), input.cwd, cwd),
             roleGuardHook(role),
             profileGuard(id, input.profiles?.get(supervisor.info(id)?.profile ?? '')),
+            (tool, args) =>
+              supervisor.info(id)?.report && isMutating(tool, args)
+                ? { action: 'deny', reason: '你已提交 report，不能继续修改工作区。请结束本轮，由上级安排续做。' }
+                : { action: 'allow' },
             input.permissionHook,
             lease,
             checkpoint,

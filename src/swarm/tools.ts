@@ -11,6 +11,8 @@ import type { Supervisor, WaitResult } from './supervisor.js';
 import { parseAddress, READ_ONLY_ROLES, agentLabel, type AgentRole, type Report } from './types.js';
 import { ISOLATION_MODES } from './isolation.js';
 import { formatProgress } from './progress.js';
+import { PLAN_KEY, TaskInputSchema, VerifySchema } from './graph.js';
+import { zodToJsonSchema } from '../tools/json-schema.js';
 
 export const SWARM_KEY = 'swarm';
 
@@ -66,6 +68,8 @@ export const spawnAgentTool = defineTool({
     agent: z.string().min(1).optional().describe('自定义 agent profile 名称；省略 role 时使用 profile 的基础角色'),
     task: z.string().min(1).describe('清晰、自包含的任务描述（子 agent 看不到你的对话历史）'),
     task_id: z.string().min(1).optional().describe('/mission/plan 中的任务 id'),
+    verify: VerifySchema.optional().describe('report done 前必须在最后一次文件修改之后成功执行的 bash 命令'),
+    continue_from: z.string().min(1).optional().describe('接管已停止且已报告的直接下级的未处理 worktree，在已有成果上续做'),
     refs: z.array(z.string()).optional().describe('参考资料：黑板键、文件路径或 ctx 句柄'),
     model: z.string().optional().describe('可选 provider:model；默认使用用户为该角色设置的模型'),
     reasoning_effort: ReasoningEffortSchema.nullable().optional().describe('只覆盖此子 agent 的推理强度；null 为供应商默认'),
@@ -84,6 +88,8 @@ export const spawnAgentTool = defineTool({
       role: args.role,
       agent: args.agent,
       task: args.task,
+      verify: args.verify,
+      continueFrom: args.continue_from,
       ...(args.task_id ? { taskId: args.task_id } : {}),
       ...(args.model ? { model: args.model } : {}),
       ...(args.reasoning_effort !== undefined ? { reasoningEffort: args.reasoning_effort } : {}),
@@ -169,6 +175,12 @@ export const reportTool = defineTool({
     const s = access(ctx);
     if (!s) return toolErrorResult('report', NO_SWARM);
     const report: Report = { agentId: s.agentId, status: args.status, summary: args.summary, refs: args.refs ?? [] };
+    const missing = args.status === 'done' ? s.supervisor.missingVerification(s.agentId) : [];
+    if (missing.length)
+      return toolErrorResult(
+        'report',
+        `未满足验证门禁（最后一次修改文件之后）：\n${missing.map((c) => `- ${c}`).join('\n')}\n如果无法通过，请 report partial 或 failed 并写明原因`,
+      );
     if (!s.supervisor.report(s.agentId, report)) return toolErrorResult('report', '主会话或已提交过报告的 agent 无需再 report');
     return textResult('报告已提交给上级。请用一句话结束本轮，不要再调用工具。');
   },
@@ -205,6 +217,11 @@ export const boardWriteTool = defineTool({
   async execute(args, ctx): Promise<ToolResult> {
     const s = access(ctx);
     if (!s) return toolErrorResult('board_write', NO_SWARM);
+    const key = `/${args.key}`.replace(/\/+/g, '/').replace(/\/$/, '');
+    if (key === PLAN_KEY && s.supervisor.tasks.graph())
+      return toolErrorResult('board_write', '任务图已激活，不能直接改 /mission/plan，请改用 plan_tasks');
+    if (key.startsWith('/colony/notes/') && args.value.trim().split(/\r?\n/).length > 2)
+      return toolErrorResult('board_write', 'Colony note 不超过两行；详细内容请写到其他黑板键并引用');
     const r = s.supervisor.board.write(args.key, args.value, {
       author: s.agentId,
       ...(args.expect_version !== undefined ? { expect: args.expect_version } : {}),
@@ -279,7 +296,8 @@ export const agentsStatusTool = defineTool({
           `${'  '.repeat(a.depth)}${agentLabel(a)} [${a.role}] ${a.state}${a.waitingFor ? `（${a.waitingFor}）` : ''} · ${a.model}${a.reasoningEffort ? ` / ${a.reasoningEffort}` : ''}：${a.brief.slice(0, 60)}${a.report ? ` → ${a.report.status}` : ''}`,
       );
     return textResult(
-      lines.map((line, i) => `${line}\n${formatProgress(s.supervisor.tree()[i]!, (at) => s.supervisor.activityAge(at))}`).join('\n'),
+      lines.map((line, i) => `${line}\n${formatProgress(s.supervisor.tree()[i]!, (at) => s.supervisor.activityAge(at))}`).join('\n') +
+        s.supervisor.tasks.summary(),
       { agents: s.supervisor.tree() },
     );
   },
@@ -321,7 +339,57 @@ export const taskTool = defineTool({
   },
 });
 
+const taskInputJson = zodToJsonSchema(TaskInputSchema.omit({ review: true }));
+export const planTasksTool = defineTool({
+  name: 'plan_tasks',
+  description:
+    'Queen 提交或更新可执行任务图。replace 新建（先取消运行中的任务）；update 添加、修改未开始任务、放宽 scope / 修改 verify，或 cancel / retry。',
+  parameters: z.object({ mode: z.enum(['replace', 'update']), tasks: z.array(TaskInputSchema).min(1) }),
+  rawJsonSchema: {
+    type: 'object',
+    required: ['mode', 'tasks'],
+    properties: {
+      mode: { type: 'string', enum: ['replace', 'update'] },
+      tasks: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          ...taskInputJson,
+          properties: {
+            ...(taskInputJson['properties'] as Record<string, unknown>),
+            review: { anyOf: [{ type: 'boolean' }, { type: 'integer', minimum: 1, maximum: 3 }] },
+          },
+        },
+      },
+    },
+  },
+  isReadOnly: false,
+  isConcurrencySafe: false,
+  permission: { kind: 'interact' },
+  async execute(args, ctx) {
+    const s = access(ctx);
+    if (!s) return toolErrorResult('plan_tasks', NO_SWARM);
+    return textResult(s.supervisor.tasks.plan(s.agentId, args.mode, args.tasks));
+  },
+});
+export const runTasksTool = defineTool({
+  name: 'run_tasks',
+  description:
+    'Queen 启动任务图并阻塞等待决策点（不耗 token）：complete / merge / failed / message / timeout；之后自动派发下游，合并仍需显式 merge_worktree。',
+  parameters: z.object({ ids: z.array(z.string()).optional(), timeout_s: z.number().int().min(1).max(7200).default(1800) }),
+  isReadOnly: false,
+  isConcurrencySafe: false,
+  permission: { kind: 'interact' },
+  async execute(args, ctx) {
+    const s = access(ctx);
+    if (!s) return toolErrorResult('run_tasks', NO_SWARM);
+    const result = await s.supervisor.tasks.run(s.agentId, args.ids, args.timeout_s * 1000, ctx.signal);
+    return textResult(result.text, { reason: result.reason });
+  },
+});
 export const SWARM_TOOLS = [
+  planTasksTool,
+  runTasksTool,
   configureSwarmTool,
   spawnAgentTool,
   sendMessageTool,

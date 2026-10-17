@@ -24,7 +24,12 @@ import { copyDependencies } from './dependencies.js';
  * - commit.gpgsign=false：内部基线 commit 是对象库里的悬空对象，不应触发签名（可能弹出 pinentry 卡住）
  */
 const GIT_CONFIG = ['-c', 'core.longpaths=true', '-c', 'core.quotepath=false', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false'];
-const IDENTITY = { GIT_AUTHOR_NAME: 'roast', GIT_AUTHOR_EMAIL: 'swarm@roast.local', GIT_COMMITTER_NAME: 'roast', GIT_COMMITTER_EMAIL: 'swarm@roast.local' };
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 'roast',
+  GIT_AUTHOR_EMAIL: 'swarm@roast.local',
+  GIT_COMMITTER_NAME: 'roast',
+  GIT_COMMITTER_EMAIL: 'swarm@roast.local',
+};
 const SHARED_DIRS = ['node_modules'];
 /** 不进快照的目录：共享目录 + RoastCli 自己的状态（影子 git、日志、配置），即使项目没有 gitignore 它们 */
 const SNAPSHOT_EXCLUDES = [...SHARED_DIRS, '.roast'];
@@ -44,8 +49,11 @@ function exitCode(err: unknown): number {
 
 function git(args: string[], cwd: string, env: Record<string, string> = {}): Promise<GitResult<string>> {
   return new Promise((resolve) => {
-    execFile('git', [...GIT_CONFIG, ...args], { cwd, windowsHide: true, maxBuffer: MAX_BUFFER, env: { ...process.env, ...env } }, (err, stdout, stderr) =>
-      resolve({ code: exitCode(err), stdout: String(stdout), stderr: String(stderr) }),
+    execFile(
+      'git',
+      [...GIT_CONFIG, ...args],
+      { cwd, windowsHide: true, maxBuffer: MAX_BUFFER, env: { ...process.env, ...env } },
+      (err, stdout, stderr) => resolve({ code: exitCode(err), stdout: String(stdout), stderr: String(stderr) }),
     );
   });
 }
@@ -53,8 +61,11 @@ function git(args: string[], cwd: string, env: Record<string, string> = {}): Pro
 /** stdout 以 Buffer 返回（补丁内容不能按 UTF-8 解码，否则非 UTF-8 文件会被替换字符破坏） */
 function gitBuffer(args: string[], cwd: string): Promise<GitResult<Buffer>> {
   return new Promise((resolve) => {
-    execFile('git', [...GIT_CONFIG, ...args], { cwd, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'buffer' }, (err, stdout, stderr) =>
-      resolve({ code: exitCode(err), stdout, stderr: stderr.toString('utf8') }),
+    execFile(
+      'git',
+      [...GIT_CONFIG, ...args],
+      { cwd, windowsHide: true, maxBuffer: MAX_BUFFER, encoding: 'buffer' },
+      (err, stdout, stderr) => resolve({ code: exitCode(err), stdout, stderr: stderr.toString('utf8') }),
     );
   });
 }
@@ -84,21 +95,26 @@ export interface SavedWorktree extends Worktree {
 }
 
 function pidAlive(pid: number): boolean {
-  try { process.kill(pid, 0); return true; }
-  catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
-export type MergeResult =
-  | { ok: true; files: string[] }
-  | { ok: false; conflicts: string[]; detail: string };
+export type MergeResult = { ok: true; files: string[] } | { ok: false; conflicts: string[]; detail: string };
 
 /** 解析 git apply 的错误输出，得到冲突文件 */
 export function parseApplyConflicts(stderr: string): string[] {
   const files = new Set<string>();
   for (const line of stderr.split('\n')) {
-    const m = /^error: (?:patch failed: (.+):\d+|(.+): (?:already exists in working directory|does not exist in index|No such file or directory|patch does not apply))/.exec(line.trim());
+    const m =
+      /^error: (?:patch failed: (.+):\d+|(.+): (?:already exists in working directory|does not exist in index|No such file or directory|patch does not apply))/.exec(
+        line.trim(),
+      );
     const file = m?.[1] ?? m?.[2];
     if (file) files.add(file);
   }
@@ -131,7 +147,14 @@ export class WorktreeManager {
   }
 
   private recordPath(wt: Worktree): string {
-    return path.join(path.dirname(wt.root), '.metadata', `${wt.agentId}.json`);
+    return path.join(path.dirname(wt.root), '.metadata', `${path.basename(wt.root)}.json`);
+  }
+
+  async transfer(wt: Worktree, agentId: string): Promise<Worktree> {
+    if (!SAFE_ID.test(agentId)) throw new Error('无效的 worktree agentId');
+    const next = { ...wt, agentId };
+    writeFileSync(this.recordPath(next), JSON.stringify({ ...next, runId: this.opts.runId, ownerPid: process.pid }));
+    return next;
   }
 
   /** 运行结束后解除占用；未合并的工作区保留元数据，供其他进程安全检查。 */
@@ -145,23 +168,48 @@ export class WorktreeManager {
     if (!repo) return [];
     const registered = await gitOk(['worktree', 'list', '--porcelain', '-z'], repo.top);
     const result: SavedWorktree[] = [];
-    const storage = path.resolve(this.opts.home, 'worktrees');
+    const storage = canonicalPath(path.resolve(this.opts.home, 'worktrees'));
     for (const match of registered.matchAll(/(?:^|\0)worktree ([^\0]+)/g)) {
       const root = path.resolve(match[1]!);
       const parts = path.relative(storage, root).split(path.sep);
       if (parts.length !== 2 || !parts.every((s) => SAFE_ID.test(s))) continue;
       try {
         if (lstatSync(path.dirname(root)).isSymbolicLink() || lstatSync(root).isSymbolicLink()) continue;
-        const runId = parts[0]!; const agentId = parts[1]!;
+        const runId = parts[0]!;
+        const agentId = parts[1]!;
         const recordPath = path.join(path.dirname(root), '.metadata', `${agentId}.json`);
         if (lstatSync(path.dirname(recordPath)).isSymbolicLink() || lstatSync(recordPath).isSymbolicLink()) continue;
         const data = JSON.parse(readFileSync(recordPath, 'utf8')) as SavedWorktree;
-        if (data.runId !== runId || data.agentId !== agentId || typeof data.root !== 'string' || canonicalPath(data.root) !== canonicalPath(root)) continue;
+        if (
+          data.runId !== runId ||
+          !SAFE_ID.test(data.agentId) ||
+          typeof data.root !== 'string' ||
+          canonicalPath(data.root) !== canonicalPath(root)
+        )
+          continue;
         if (typeof data.base !== 'string' || !/^[a-f0-9]{40,64}$/.test(data.base)) continue;
         if (data.ownerPid !== null && (!Number.isInteger(data.ownerPid) || data.ownerPid < 1)) continue;
-        result.push({ agentId, root, cwd: root, parentRoot: repo.top, base: data.base, runId, ownerPid: data.ownerPid, active: data.ownerPid !== null && pidAlive(data.ownerPid) });
+        result.push({
+          agentId: data.agentId,
+          root,
+          cwd: root,
+          parentRoot: repo.top,
+          base: data.base,
+          runId,
+          ownerPid: data.ownerPid,
+          active: data.ownerPid !== null && pidAlive(data.ownerPid),
+        });
       } catch {
-        result.push({ agentId: parts[1]!, root, cwd: root, parentRoot: repo.top, base: '', runId: parts[0]!, ownerPid: null, active: true });
+        result.push({
+          agentId: parts[1]!,
+          root,
+          cwd: root,
+          parentRoot: repo.top,
+          base: '',
+          runId: parts[0]!,
+          ownerPid: null,
+          active: true,
+        });
       }
     }
     return result.sort((a, b) => a.root.localeCompare(b.root));
@@ -217,7 +265,12 @@ export class WorktreeManager {
       for (const dir of SHARED_DIRS) {
         const target = path.join(repo.top, dir);
         let present = false;
-        try { lstatSync(target); present = true; } catch { /* 没有安装依赖 */ }
+        try {
+          lstatSync(target);
+          present = true;
+        } catch {
+          /* 没有安装依赖 */
+        }
         if (present && !existsSync(path.join(root, dir))) await copyDependencies(target, path.join(root, dir), repo.top, root);
       }
       mkdirSync(path.dirname(this.recordPath(wt)), { recursive: true });
@@ -245,7 +298,10 @@ export class WorktreeManager {
     const files = await this.diffNames(wt, tree);
     if (files.length === 0) return { ok: true, files };
     // plumbing diff-tree：不读取 diff.noprefix / textconv 等用户配置；固定 a/ b/ 前缀，二进制补丁按字节处理
-    const patch = await gitBuffer(['diff-tree', '-p', '--binary', '--full-index', '--no-renames', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', wt.base, tree], wt.root);
+    const patch = await gitBuffer(
+      ['diff-tree', '-p', '--binary', '--full-index', '--no-renames', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', wt.base, tree],
+      wt.root,
+    );
     if (patch.code !== 0) throw new Error(`git diff-tree 失败：${patch.stderr.trim()}`);
     const patchFile = path.join(tmpdir(), `roast-merge-${randomBytes(6).toString('hex')}.patch`);
     writeFileSync(patchFile, patch.stdout);

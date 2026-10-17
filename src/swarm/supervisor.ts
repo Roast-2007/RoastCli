@@ -28,6 +28,9 @@ import { ActiveClock } from './active-clock.js';
 import { autoReportSummary } from './auto-report.js';
 import { TODOS_KEY, type TodoItem } from '../tools/interact/index.js';
 import type { AgentProfile } from './profiles.js';
+import { GraphRunner } from './graph-runner.js';
+import { VerifyGate } from './verify.js';
+import type { TaskInput } from './graph.js';
 
 export interface CreateRuntimeInput {
   id: string;
@@ -67,6 +70,24 @@ export interface SupervisorDeps {
   worktrees?: WorktreeProvider;
   now?: () => number;
   journal?: HiveJournal;
+  planMode?(): boolean;
+  mutates?(name: string, args: unknown): boolean;
+}
+
+export interface SpawnOptions {
+  role?: AgentRole;
+  agent?: string;
+  task: string;
+  taskId?: string;
+  refs?: string[];
+  isolation?: IsolationMode;
+  model?: string;
+  reasoningEffort?: ReasoningEffort | null;
+  verify?: string[];
+  scope?: string[];
+  continueFrom?: string;
+  /** Internal: a critic borrows the writer's coordinates, never its ownership. */
+  reviewFrom?: string;
 }
 
 interface Rec {
@@ -83,6 +104,12 @@ interface Rec {
   finished?: Promise<void>;
   runtime?: AgentRuntime;
   services?: ToolServices;
+  verify: string[];
+  gate: VerifyGate;
+  continuation?: Rec;
+  borrowed?: boolean;
+  transferred?: boolean;
+  scope?: string[];
 }
 
 export type SpawnResult = { ok: true; id: string } | { ok: false; reason: string };
@@ -109,6 +136,8 @@ async function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
 export class Supervisor {
   readonly bus: MessageBus;
   readonly board: Blackboard;
+  readonly tasks: GraphRunner;
+  writerLimit = 3;
   private readonly recs = new Map<string, Rec>();
   private readonly now: () => number;
   private readonly activeClock: ActiveClock;
@@ -124,8 +153,14 @@ export class Supervisor {
       this.readOnlyMission = false;
       this.currentTurn = event.turn;
     }
-    if (event.type === 'hive/mission') this.readOnlyMission = event.readOnly === true;
-    if (event.type === 'turn/end') this.readOnlyMission = false;
+    if (event.type === 'hive/mission') {
+      this.readOnlyMission = event.readOnly === true;
+      this.writerLimit = event.n;
+    }
+    if (event.type === 'turn/end') {
+      this.readOnlyMission = false;
+      this.tasks.stop();
+    }
   }
   /** Copy only the immutable review coordinates; callers cannot mutate a worktree record. */
   diffTarget(id: string): DiffTarget | undefined {
@@ -153,7 +188,7 @@ export class Supervisor {
   }
 
   constructor(private readonly deps: SupervisorDeps) {
-    this.now = deps.now ?? Date.now;
+    this.now = deps.now ?? (() => Date.now());
     this.activeClock = new ActiveClock(this.now);
     this.bus = new MessageBus(
       { resolve: (from, to) => this.resolve(from, to), deliver: (id, e) => this.deliver(id, e, false) },
@@ -173,7 +208,10 @@ export class Supervisor {
         ),
       this.now,
     );
-    this.board.onWrite((entry) => this.deps.journal?.append({ v: 1, type: 'board', turn: this.currentTurn, entry }));
+    this.board.onWrite((entry) => {
+      this.deps.journal?.append({ v: 1, type: 'board', turn: this.currentTurn, entry });
+    });
+    this.tasks = new GraphRunner(this);
     this.bus.onSend((e, recipients) => {
       this.deps.journal?.message(this.currentTurn, e, recipients);
       if (e.kind === 'question') this.openQuestions.set(e.from, new Set([...(this.openQuestions.get(e.from) ?? []), e.id]));
@@ -192,7 +230,10 @@ export class Supervisor {
 
   /** 所有子 agent 运行结束 */
   async whenIdle(): Promise<void> {
-    while (this.runs.size > 0) await Promise.allSettled([...this.runs]);
+    do {
+      await this.tasks.idle();
+      if (this.runs.size > 0) await Promise.allSettled([...this.runs]);
+    } while (this.runs.size > 0);
   }
 
   registerRoot(id: string, model: string): void {
@@ -253,7 +294,93 @@ export class Supervisor {
   private makeRec(info: AgentInfo, cwd: string, isolation: IsolationMode = 'shared'): Rec {
     let resolveReport!: (r: Report) => void;
     const reported = new Promise<Report>((r) => (resolveReport = r));
-    return { info, mailbox: new Mailbox(), controller: new AbortController(), reported, resolveReport, cwd, isolation };
+    return {
+      info,
+      mailbox: new Mailbox(),
+      controller: new AbortController(),
+      reported,
+      resolveReport,
+      cwd,
+      isolation,
+      verify: [],
+      gate: new VerifyGate(this.deps.mutates, () => this.tasks.verify(info.id) ?? this.recs.get(info.id)?.verify ?? []),
+    };
+  }
+
+  timestamp(): number {
+    return this.now();
+  }
+  graphChanged(): void {
+    this.deps.onChange?.();
+  }
+  planMode(): boolean {
+    return this.deps.planMode?.() === true;
+  }
+  waitTimeout(since: number, limit: number, done: () => void): () => void {
+    return this.activeClock.timeout(since, limit, done);
+  }
+  requireQueen(caller: string): void {
+    if (this.info(caller)?.role !== 'queen') throw new Error('只有 Queen 可以使用任务图；lead 请继续用 spawn_agent / await_agents');
+  }
+  isLive(id: string): boolean {
+    const info = this.info(id);
+    return !!info && LIVE.has(info.state);
+  }
+  hasWorktree(id: string): boolean {
+    const rec = this.recs.get(id);
+    return !!rec?.worktree && !rec.borrowed;
+  }
+  canContinue(id: string): boolean {
+    const rec = this.recs.get(id);
+    return !!rec?.info.report && !this.isLive(id) && !rec.merged && !rec.transferred && !rec.borrowed;
+  }
+  wasModified(id: string): boolean {
+    return this.recs.get(id)?.gate.modified === true;
+  }
+  async changedFiles(id: string): Promise<string[]> {
+    const rec = this.recs.get(id);
+    return rec?.worktree ? ((await this.deps.worktrees?.changedFiles(rec.worktree).catch(() => ['（无法读取改动列表）'])) ?? []) : [];
+  }
+  scopeFor(id: string): string[] | undefined {
+    const rec = this.recs.get(id);
+    if (rec?.scope || this.tasks.scope(id)) return this.tasks.scope(id) ?? rec?.scope;
+    return rec?.info.parentId ? this.scopeFor(rec.info.parentId) : undefined;
+  }
+  missingVerification(id: string): string[] {
+    const rec = this.recs.get(id);
+    return rec?.gate.missing(this.tasks.verify(id) ?? rec.verify) ?? [];
+  }
+  notifyQueen(kind: 'info' | 'alert', subject: string, body: string): void {
+    this.deliver('main', this.systemEnvelope('graph', 'main', kind, subject, body));
+  }
+  private route(opts: Pick<SpawnOptions, 'role' | 'agent' | 'model' | 'reasoningEffort'>): {
+    role: Exclude<AgentRole, 'queen'>;
+    profile?: AgentProfile;
+    modelRef: ModelRef;
+  } {
+    const profile = opts.agent ? this.deps.profiles?.get(opts.agent) : undefined;
+    if (opts.agent && !profile)
+      throw new Error(`未知 profile ${opts.agent}（可用：${[...(this.deps.profiles?.keys() ?? [])].join(', ') || '无'}）`);
+    if (profile && opts.role && opts.role !== profile.role) throw new Error(`profile ${profile.name} 的 role 为 ${profile.role}`);
+    const role = profile?.role ?? opts.role;
+    if (!role) throw new Error('请指定 role 或 agent');
+    if (role === 'queen') throw new Error('不能派生 queen');
+    if (this.readOnlyMission && (role === 'worker' || role === 'lead')) throw new Error('本任务为只读调研');
+    const userRoute = profile?.model ?? this.deps.roleModels?.[role];
+    if (userRoute && opts.model && opts.model !== userRoute) throw new Error(`${profile?.name ?? role} 已由用户指定为 ${userRoute}`);
+    if (profile?.reasoningEffort !== undefined && opts.reasoningEffort !== undefined && opts.reasoningEffort !== profile.reasoningEffort)
+      throw new Error(`${profile.name} 已由用户指定 reasoning effort 为 ${profile.reasoningEffort}`);
+    const modelRef = {
+      ...this.deps.modelFor(
+        role,
+        profile?.model ?? (userRoute ? undefined : (opts.model ?? this.roleModels.get(role))),
+        profile?.reasoningEffort ?? opts.reasoningEffort,
+      ),
+    };
+    return { role, profile, modelRef };
+  }
+  validateTask(input: TaskInput): Exclude<AgentRole, 'queen'> {
+    return this.route({ ...input, reasoningEffort: input.reasoning_effort }).role;
   }
 
   info(id: string): AgentInfo | undefined {
@@ -284,7 +411,10 @@ export class Supervisor {
       return this.tree()
         .filter((a) => a.role === to.role)
         .map((a) => a.id);
-    if ('topic' in to) return [];
+    if ('topic' in to)
+      return this.tree()
+        .filter((a) => a.taskId === to.topic && LIVE.has(a.state))
+        .map((a) => a.id);
     if (to.rel === 'parent') return me.parentId ? [me.parentId] : [];
     if (to.rel === 'children') return me.children;
     const parent = me.parentId ? this.recs.get(me.parentId)?.info : undefined;
@@ -309,50 +439,31 @@ export class Supervisor {
     return { id: `m-${from}-${++this.msgSeq}`, from, to: { agent: to }, kind, subject, body, refs, hop: 0, at: this.now() };
   }
 
-  spawn(
-    parentId: string,
-    opts: {
-      role?: AgentRole;
-      agent?: string;
-      task: string;
-      taskId?: string;
-      refs?: string[];
-      isolation?: IsolationMode;
-      model?: string;
-      reasoningEffort?: ReasoningEffort | null;
-    },
-  ): SpawnResult {
-    const profile = opts.agent ? this.deps.profiles?.get(opts.agent) : undefined;
-    if (opts.agent && !profile)
-      return { ok: false, reason: `未知 profile ${opts.agent}（可用：${[...(this.deps.profiles?.keys() ?? [])].join(', ') || '无'}）` };
-    if (profile && opts.role && opts.role !== profile.role)
-      return { ok: false, reason: `profile ${profile.name} 的 role 为 ${profile.role}` };
-    const role = profile?.role ?? opts.role;
-    if (!role) return { ok: false, reason: '请指定 role 或 agent' };
+  spawn(parentId: string, opts: SpawnOptions): SpawnResult {
+    let routed: ReturnType<Supervisor['route']>;
+    try {
+      routed = this.route(opts);
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
+    const { role, profile, modelRef } = routed;
     const parent = this.recs.get(parentId);
     if (!parent) return { ok: false, reason: `未知的上级 ${parentId}` };
-    if (this.readOnlyMission && (role === 'worker' || role === 'lead')) return { ok: false, reason: '本任务为只读调研' };
-    if (role === 'queen') return { ok: false, reason: '不能派生 queen' };
-    const maxAgents = this.deps.maxAgents ?? 12;
+    const maxAgents = this.deps.maxAgents ?? 20;
     const maxDepth = this.deps.maxDepth ?? 3;
     if (this.recs.size - 1 >= maxAgents) return { ok: false, reason: `已达 agent 数量上限 ${maxAgents}` };
     if (parent.info.depth + 1 > maxDepth) return { ok: false, reason: `已达最大层级 ${maxDepth}` };
     if (parent.controller.signal.aborted) return { ok: false, reason: '上级已取消，不能派生新 agent' };
-    let modelRef: ModelRef;
-    try {
-      const userRoute = profile?.model ?? this.deps.roleModels?.[role];
-      if (userRoute && opts.model && opts.model !== userRoute) throw new Error(`${profile?.name ?? role} 已由用户指定为 ${userRoute}`);
-      if (profile?.reasoningEffort !== undefined && opts.reasoningEffort !== undefined && opts.reasoningEffort !== profile.reasoningEffort)
-        throw new Error(`${profile.name} 已由用户指定 reasoning effort 为 ${profile.reasoningEffort}`);
-      modelRef = {
-        ...this.deps.modelFor(
-          role,
-          profile?.model ?? (userRoute ? undefined : (opts.model ?? this.roleModels.get(role))),
-          profile?.reasoningEffort ?? opts.reasoningEffort,
-        ),
-      };
-    } catch (err) {
-      return { ok: false, reason: err instanceof Error ? err.message : '模型选择失败' };
+    const previous = opts.continueFrom ? this.recs.get(opts.continueFrom) : undefined;
+    if (opts.continueFrom) {
+      if (!previous || previous.info.parentId !== parentId) return { ok: false, reason: `${opts.continueFrom} 不是你的直接下级` };
+      if (this.isLive(opts.continueFrom) || !previous.info.report)
+        return { ok: false, reason: `${opts.continueFrom} 仍在运行或尚未 report` };
+      if (previous.merged || previous.transferred || previous.borrowed)
+        return { ok: false, reason: `${opts.continueFrom} 的 worktree 已经合并、丢弃或交接` };
+      if (previous.worktree && !['worker', 'lead'].includes(role)) return { ok: false, reason: '只有 writer 可以接管 writer worktree' };
+      if ([...this.recs.values()].some((r) => r.borrowed && r.worktree?.root === previous.worktree?.root && this.isLive(r.info.id)))
+        return { ok: false, reason: 'worktree 仍在评审中，请等 critic 结束' };
     }
     const id = `${ROLE_INFO[role].prefix}${++this.seq}`;
     const rec = this.makeRec(
@@ -376,6 +487,20 @@ export class Supervisor {
       parent.cwd,
       opts.isolation ?? 'auto',
     );
+    rec.verify = opts.verify ?? previous?.verify ?? [];
+    rec.scope = opts.scope ?? previous?.scope;
+    if (previous) {
+      rec.continuation = previous;
+      rec.cwd = previous.cwd;
+      previous.transferred = true;
+    }
+    if (opts.reviewFrom) {
+      const author = this.recs.get(opts.reviewFrom)!;
+      rec.cwd = author.cwd;
+      rec.worktree = author.worktree;
+      rec.borrowed = true;
+      if (author.worktree) rec.info = { ...rec.info, worktree: author.worktree.root };
+    }
     parent.controller.signal.addEventListener('abort', () => rec.controller.abort(), { once: true });
     this.recs.set(id, rec);
     parent.info = { ...parent.info, children: [...parent.info.children, id] };
@@ -391,13 +516,30 @@ export class Supervisor {
         taskId: opts.taskId,
         refs: opts.refs ?? [],
         maxSteps: this.deps.maxSteps,
-      }),
+      }) +
+        this.notesCard() +
+        (rec.verify.length
+          ? `\n\n必须执行的 verify（最后一次修改文件之后成功执行，才能 report done）：\n${rec.verify.map((c) => `- ${c}`).join('\n')}`
+          : '') +
+        (rec.scope
+          ? `\n\nScope（相对 Queen cwd）：${rec.scope.join(', ')}。范围外修改请向 parent 提问申请放宽。bash 仍遵循普通权限。`
+          : ''),
     );
     rec.finished = run;
     this.runs.add(run);
     void run.finally(() => this.runs.delete(run));
     this.deps.onChange?.();
     return { ok: true, id };
+  }
+
+  private notesCard(): string {
+    const notes = this.board.recent('/colony/notes', 10);
+    return notes.length
+      ? `\n\nColony notes\n${notes
+          .map((n) => `${n.key}: ${n.value.replace(/\s+/g, ' ')}`.slice(0, 239))
+          .join('\n')
+          .slice(0, 2400)}`
+      : '';
   }
 
   private roleModels = new Map<AgentRole, string>();
@@ -420,6 +562,23 @@ export class Supervisor {
 
   /** 按隔离策略准备工作区；返回追加到角色卡的说明 */
   private async isolate(rec: Rec): Promise<string> {
+    if (rec.borrowed) return `\n评审目录：${rec.cwd}。共享 writer 的 worktree，只读；不要创建新 worktree。`;
+    if (rec.continuation) {
+      const previous = rec.continuation,
+        wt = previous.worktree;
+      const files = wt ? await this.deps.worktrees?.changedFiles(wt) : [];
+      if (wt) {
+        rec.worktree = this.deps.worktrees?.transfer
+          ? await this.deps.worktrees.transfer(wt, rec.info.id)
+          : { ...wt, agentId: rec.info.id };
+        previous.worktree = undefined;
+        const { worktree: _old, ...oldInfo } = previous.info;
+        previous.info = oldInfo;
+        rec.info = { ...rec.info, worktree: rec.worktree!.root };
+      }
+      const todos = previous.services?.get<TodoItem[]>(TODOS_KEY)?.filter((t) => t.status !== 'completed') ?? [];
+      return `\n在已有改动上继续，不要从头开始。\n前一个成员 ${previous.info.id} 的报告：\n${previous.info.report?.summary ?? ''}\n未完成待办：${todos.map((t) => t.content).join('；') || '见报告'}\n改动文件：${files?.slice(0, 30).join(', ') || '无独立 worktree 改动'}${rec.worktree ? worktreeNote(rec.worktree) : ''}`;
+    }
     if (!this.deps.worktrees || !wantsWorktree(rec.isolation, rec.info.role)) return '';
     try {
       const worktrees = this.deps.worktrees;
@@ -482,6 +641,7 @@ export class Supervisor {
       rec.runtime = runtime;
       const watchdog = new ProgressWatchdog(() => this.watchdogSteps);
       offWatchdog = runtime.committer?.onCommit((event) => {
+        rec.gate.observe(event);
         rec.info = { ...rec.info, lastActivityAt: this.now() };
         if (event.type === 'step/start') rec.info = { ...rec.info, steps: event.step };
         if (event.type === 'tool/call') rec.info = { ...rec.info, lastTool: event.name };
@@ -530,7 +690,7 @@ export class Supervisor {
       });
       const cancelled = rec.controller.signal.aborted || lastReason === 'aborted';
       if (!rec.info.report) {
-        const status: Report['status'] = cancelled
+        let status: Report['status'] = cancelled
           ? 'cancelled'
           : lastReason === 'max-steps'
             ? 'partial'
@@ -540,7 +700,7 @@ export class Supervisor {
         const files = rec.worktree
           ? await this.deps.worktrees?.changedFiles(rec.worktree).catch(() => ['（无法读取改动列表）'])
           : undefined;
-        const summary = autoReportSummary({
+        let summary = autoReportSummary({
           reason: cancelled ? 'aborted' : lastReason,
           maxSteps: this.deps.maxSteps ?? 150,
           error: errorMessage,
@@ -549,6 +709,11 @@ export class Supervisor {
           files,
           worktree: !!rec.worktree,
         });
+        const missing = this.missingVerification(id);
+        if (status === 'done' && missing.length) {
+          status = 'partial';
+          summary += `\n未完成验证：${missing.join('；')}`;
+        }
         this.report(id, { agentId: id, status, summary, refs: [] });
       }
       const state: AgentInfo['state'] =
@@ -561,6 +726,7 @@ export class Supervisor {
       rec.info = { ...info, state, endedAt: this.now() };
       this.deps.onAgentEnd?.(id);
       this.deps.onChange?.();
+      await this.tasks.memberEnded(id);
     }
   }
 
@@ -569,6 +735,7 @@ export class Supervisor {
     const rec = this.recs.get(id);
     const parentId = rec?.info.parentId;
     if (!rec || rec.info.report || !parentId) return false;
+    if (report.status === 'done' && this.missingVerification(id).length) return false;
     const full = rec.worktree ? { ...report, summary: report.summary + reportWorktreeNote(id, rec.worktree) } : report;
     rec.info = { ...rec.info, report: full };
     this.board.write(`/reports/${id}`, `[${full.status}] ${full.summary}`, { author: id });
@@ -600,6 +767,9 @@ export class Supervisor {
   private async doMerge(callerId: string, childId: string, discard: boolean): Promise<{ ok: boolean; text: string }> {
     const rec = this.recs.get(childId);
     if (!rec || rec.info.parentId !== callerId) return { ok: false, text: `${childId} 不是你的直接下级` };
+    if (rec.transferred) return { ok: false, text: `${childId} 的 worktree 已交接给续做成员` };
+    if (rec.borrowed || !this.tasks.mergeAllowed(childId))
+      return { ok: false, text: `${childId} 的图任务仍在执行或评审，请 run_tasks 等待合并决策点` };
     if (!rec.worktree || !this.deps.worktrees) {
       return {
         ok: false,
@@ -618,10 +788,14 @@ export class Supervisor {
     if (discard) {
       const files = await this.deps.worktrees.changedFiles(rec.worktree).catch(() => []);
       await this.closeWorktree(rec);
+      this.tasks.merged(childId, true);
       return { ok: true, text: `已丢弃 ${childId} 的改动（${files.length} 个文件），worktree 已删除` };
     }
     const result = await this.deps.worktrees.merge(rec.worktree);
-    if (result.ok) await this.closeWorktree(rec);
+    if (result.ok) {
+      await this.closeWorktree(rec);
+      this.tasks.merged(childId, false);
+    }
     return { ok: result.ok, text: formatMerge(childId, result, rec.worktree) };
   }
 
@@ -639,7 +813,7 @@ export class Supervisor {
     const kept: string[] = [];
     for (const rec of [...this.recs.values(), ...this.retired]) {
       const wt = rec.worktree;
-      if (!wt || !this.deps.worktrees) continue;
+      if (!wt || rec.borrowed || !this.deps.worktrees) continue;
       const changed = await this.deps.worktrees.changedFiles(wt).catch(() => ['?']);
       if (changed.length === 0) {
         try {

@@ -22,7 +22,7 @@ const aliases: Record<string, string> = {
   todowrite: 'todo_write',
 };
 const knownTools = new Set(
-  'read read_image write edit multi_edit bash bash_output kill_shell grep glob ls web_fetch web_search todo_write rename_symbol find_references search_code skill memory recall ask_user exit_plan_mode spawn_agent task report send_message await_agents board_read board_write board_list board_watch agents_status configure_swarm merge_worktree'.split(
+  'read read_image write edit multi_edit bash bash_output kill_shell grep glob ls web_fetch web_search todo_write rename_symbol find_references search_code skill memory recall ask_user exit_plan_mode spawn_agent task report send_message await_agents plan_tasks run_tasks board_read board_write board_list board_watch agents_status configure_swarm merge_worktree'.split(
     ' ',
   ),
 );
@@ -155,7 +155,9 @@ export function describeProfiles(profiles: Map<string, AgentProfile>): string {
   );
 }
 const protocol = new Set(
-  'report send_message await_agents board_read board_write board_list board_watch agents_status task recall todo_write'.split(' '),
+  'report send_message await_agents plan_tasks run_tasks board_read board_write board_list board_watch agents_status task recall todo_write'.split(
+    ' ',
+  ),
 );
 function allowedBy(tools: string[], name: string): boolean {
   return tools.some((tool) => (tool.endsWith('*') ? name.startsWith(tool.slice(0, -1)) : tool === name));

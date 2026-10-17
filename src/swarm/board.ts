@@ -47,6 +47,15 @@ export class Blackboard {
     return this.entries.get(normalizeKey(key));
   }
 
+  recent(prefix: string, count: number): BoardEntry[] {
+    const p = normalizeKey(prefix);
+    return [...this.entries.values()]
+      .reverse()
+      .filter((e) => e.key.startsWith(`${p}/`))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, count);
+  }
+
   list(prefix = '/'): BoardMeta[] {
     const p = normalizeKey(prefix);
     return [...this.entries.values()]
@@ -61,6 +70,7 @@ export class Blackboard {
     const version = current?.version ?? 0;
     if (opts.expect !== undefined && opts.expect !== version) return { ok: false, current: version };
     const entry: BoardEntry = { key: k, value, version: version + 1, author: opts.author, at: this.now() };
+    this.entries.delete(k);
     this.entries.set(k, entry);
     for (const l of this.writeListeners) l(entry);
     const meta: BoardMeta = { key: k, version: entry.version, author: entry.author, at: entry.at, chars: value.length };
