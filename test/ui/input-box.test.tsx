@@ -1,12 +1,51 @@
 import { render } from 'ink-testing-library';
+import { render as renderInk } from 'ink';
 import { describe, expect, it, vi } from 'vitest';
 import { InputBox } from '../../src/ui/input/InputBox.js';
 import { createEditor, editorReducer, expand, type EditorState } from '../../src/ui/input/editor.js';
+import { Input, Terminal } from './hive/fixture.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 30));
 const deps = { commands: [{ name: 'context', description: '上下文占用' }], files: () => [] };
 
 describe('InputBox', () => {
+  it.each([
+    ['plain bracket', ']', ']a中b'],
+    ['legacy Alt+]', '\x1b]', ']a中b'],
+    ['kitty Alt+]', '\x1b[93;3u', 'a中b'],
+  ])('preserves immediate typing after %s', async (_name, prefix, expected) => {
+    const stdin = new Input(),
+      tty = new Terminal();
+    let state = createEditor();
+    const screen = renderInk(
+      <InputBox
+        active
+        placeholder=""
+        initialHistory={[]}
+        deps={deps}
+        onSubmit={() => {}}
+        onStateChange={(next) => {
+          state = next;
+        }}
+      />,
+      {
+        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: tty as unknown as NodeJS.WriteStream,
+        patchConsole: false,
+        exitOnCtrlC: false,
+      },
+    );
+    try {
+      await tick();
+      for (const input of [prefix, 'a', '中', 'b']) stdin.write(input);
+      await tick();
+      expect(state.lines.join('')).toBe(expected);
+    } finally {
+      screen.unmount();
+      await screen.waitUntilExit();
+      screen.cleanup();
+    }
+  });
   it('accumulates typing, completion arrows and Enter before the next paint', async () => {
     const submit = vi.fn();
     const screen = render(

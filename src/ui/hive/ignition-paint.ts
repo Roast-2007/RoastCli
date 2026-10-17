@@ -1,6 +1,6 @@
 /**
  * The ignition paints the terminal directly instead of through React: a frame is a
- * cell diff of a few kilobytes, so the 900ms animation keeps a steady 30fps on large
+ * cell diff of a few kilobytes, so the 1300ms animation stays responsive on large
  * windows. Ink renders nothing while the splash is mounted; the handoff clears the
  * screen inside the same synchronized update as Ink's first workspace frame.
  */

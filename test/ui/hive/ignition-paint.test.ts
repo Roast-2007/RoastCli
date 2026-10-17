@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { hiveGeometry } from '../../../src/ui/hive/honeycomb.js';
-import { ignitionCells, ignitionPalette, type IgnitionCells } from '../../../src/ui/hive/ignition-frame.js';
+import { IGNITION_MS, ignitionCells, ignitionPalette, type IgnitionCells } from '../../../src/ui/hive/ignition-frame.js';
 import { colorDepth, paintCells, sgrPalette } from '../../../src/ui/hive/ignition-paint.js';
 import { AURORA, MONO } from '../../../src/ui/theme.js';
 import { screenOf, VtScreen } from './vt.js';
@@ -21,7 +21,7 @@ describe('ignition painter', () => {
       for (const step of [16, 47]) {
         const screen = new VtScreen(columns, rows + 1);
         let previous: IgnitionCells | undefined;
-        for (let time = 0; time <= 900; time += step) {
+        for (let time = 0; time <= IGNITION_MS; time += step) {
           const next = ignitionCells(g, time, facts);
           screen.write(paintCells(previous, next, sgr));
           previous = next;
@@ -33,8 +33,8 @@ describe('ignition painter', () => {
   it('sends only changed cells and nothing for an unchanged frame', () => {
     const g = hiveGeometry(140, 40),
       sgr = sgrPalette(ignitionPalette(AURORA), 24);
-    const settled = ignitionCells(g, 900, 'facts');
-    expect(paintCells(settled, ignitionCells(g, 900, 'facts'), sgr)).toBe('');
+    const settled = ignitionCells(g, IGNITION_MS, 'facts');
+    expect(paintCells(settled, ignitionCells(g, IGNITION_MS, 'facts'), sgr)).toBe('');
     const full = paintCells(undefined, ignitionCells(g, 300, 'facts'), sgr);
     const diff = paintCells(ignitionCells(g, 284, 'facts'), ignitionCells(g, 300, 'facts'), sgr);
     expect(full.startsWith('\x1b[0m\x1b[H\x1b[2J')).toBe(true);

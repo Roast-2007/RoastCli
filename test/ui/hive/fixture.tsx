@@ -16,7 +16,7 @@ export const tick = (ms = 60) => new Promise(resolve => setTimeout(resolve, ms))
 export class Terminal extends EventEmitter {
   isTTY = true; writable = true; chunks: string[] = [];
   constructor(public columns = 120, public rows = 40) { super(); }
-  write(chunk: string) { this.chunks.push(chunk); return true; }
+  write(chunk: string, callback?: () => void) { this.chunks.push(chunk); callback?.(); return true; }
   frame() { return this.chunks.map(stripVTControlCharacters).filter(text => text.trim().length > 0).at(-1) ?? ''; }
 }
 export class Input extends PassThrough { isTTY = true; setRawMode() {} ref() {} unref() {} }

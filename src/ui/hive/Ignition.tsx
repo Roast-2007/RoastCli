@@ -4,12 +4,14 @@ import path from 'node:path';
 import type { Session } from '../../agent/session.js';
 import { useTheme } from '../theme.js';
 import { gitBranch } from '../status-info.js';
+import { isTerminalReply } from '../terminal-replies.js';
+import { isMouseInput, parseMouse } from '../mouse.js';
 import { hiveGeometry } from './honeycomb.js';
-import { ignitionCells, ignitionPalette, type IgnitionCells } from './ignition-frame.js';
+import { IGNITION_MS, ignitionCells, ignitionPalette, type IgnitionCells } from './ignition-frame.js';
 import { BSU, ESU, colorDepth, paintCells, sgrPalette } from './ignition-paint.js';
 export { ROAST_LOGO } from './wordmark.js';
 export { ignitionSize } from './honeycomb.js';
-export const IGNITION_MS = 900;
+export { IGNITION_MS } from './ignition-frame.js';
 /** One cell-diff write per tick, paced by wall time. 16ms is also one Windows timer tick (~64fps there). */
 export const IGNITION_FRAME_MS = 16;
 /** A resize repaint clears the screen after a debounce; repaint whole frames until it has settled. */
@@ -28,23 +30,33 @@ export function Ignition({ session, height, columns, onDone, onExit }: { session
   const scene = useRef({ geometry: hiveGeometry(columns, height), facts, sgr });
   scene.current = { geometry: hiveGeometry(columns, height), facts, sgr };
   useLayoutEffect(() => {
-    const started = Date.now();
+    let started: number | undefined, cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
     let previous: IgnitionCells | undefined, fullUntil = 0;
     const paint = () => {
+      if (cancelled || finished.current) return;
+      const elapsed = started === undefined ? 0 : Date.now() - started;
       // A slow terminal still owes the previous frame: skip this one, the next diff covers it.
-      if ((stdout as { writableNeedDrain?: boolean }).writableNeedDrain) return;
-      const { geometry, facts, sgr } = scene.current;
-      const next = ignitionCells(geometry, Math.min(IGNITION_MS, Date.now() - started), facts);
-      const bytes = paintCells(Date.now() < fullUntil ? undefined : previous, next, sgr);
-      previous = next;
-      if (bytes) stdout.write(BSU + HIDE_CURSOR + bytes + ESU);
+      if (!(stdout as { writableNeedDrain?: boolean }).writableNeedDrain && (!previous || started !== undefined)) {
+        const { geometry, facts, sgr } = scene.current;
+        const next = ignitionCells(geometry, Math.min(IGNITION_MS, elapsed), facts);
+        const bytes = paintCells(Date.now() < fullUntil ? undefined : previous, next, sgr);
+        previous = next;
+        if (bytes) {
+          stdout.write(BSU + HIDE_CURSOR + bytes + ESU, () => { if (!cancelled) started ??= Date.now(); });
+          // Non-TTY output (including Ink test streams) may not implement write callbacks.
+          if (!stdout.isTTY) started ??= Date.now();
+        }
+      }
+      if (started !== undefined && Date.now() - started >= IGNITION_MS) return done();
+      // The frame clock also decides completion; no deadline runs before the first write.
+      timer = setTimeout(paint, started === undefined ? IGNITION_FRAME_MS : Math.min(IGNITION_FRAME_MS, Math.max(1, IGNITION_MS - (Date.now() - started))));
     };
     const resized = () => { fullUntil = Date.now() + RESIZE_SETTLE_MS; };
     stdout.on('resize', resized);
     paint();
-    const frames = setInterval(paint, IGNITION_FRAME_MS), timer = setTimeout(() => done(), IGNITION_MS);
     return () => {
-      clearInterval(frames);
+      cancelled = true;
       clearTimeout(timer);
       stdout.off('resize', resized);
       if (exiting.current) return;
@@ -57,6 +69,11 @@ export function Ignition({ session, height, columns, onDone, onExit }: { session
     };
   }, [stdout]);
   useInput((input, key) => {
+    if (key.eventType === 'release' || isTerminalReply(input)) return;
+    if (isMouseInput(input)) {
+      if (parseMouse(input).some(event => event.kind === 'press' && event.button === 'left')) done();
+      return;
+    }
     if (key.ctrl && input === 'c') {
       exiting.current = true;
       return onExit();

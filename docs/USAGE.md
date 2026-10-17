@@ -6,7 +6,7 @@
 
 `roast` 默认打开 Hive Deck，输入目标即可发起任务。Queen 负责理解、规划、派发、整合与验证，子 agent 通过消息和黑板协作；等待子 agent 时不发模型请求，不消耗 token。简单或耦合紧密的工作可以由 Queen 自己完成。
 
-`Ctrl+G` 在 Deck 和 [Chat](#chat) 之间切换，两边分别保留输入草稿。`ui.home: "chat"` 把 Chat 设为首页；`--chat`（别名 `--solo`）或 `--hive` 只覆盖本次启动。首次配置和文件夹信任流程不变。Ignition 铺满窗口的 ASCII 蜂巢动画最多 900 毫秒，任意键跳过，可打印字符会进入输入框；reduced motion 或 `TERM=dumb` 直接进入首页。带目标启动 Hive 时跳过动画。动画直接按差分写入终端，结束时在同一次同步刷新中清屏并画出工作面，不会留下上一帧的色块；支持同步输出的终端（Windows Terminal、iTerm2、WezTerm、Kitty 等）切换时不会闪烁。
+`Ctrl+G` 在 Deck 和 [Chat](#chat) 之间切换，两边分别保留输入草稿。`ui.home: "chat"` 把 Chat 设为首页；`--chat`（别名 `--solo`）或 `--hive` 只覆盖本次启动。首次配置和文件夹信任流程不变。Ignition 铺满窗口的 ASCII 蜂巢动画从首帧写出后播放约 1300 毫秒：蜂王格先点火，光环扩散后全部冷却，完成帧保持约 300 毫秒。任意按键或鼠标左键点击可跳过，可打印字符会进入输入框；按键释放、鼠标滚轮和终端能力回复不触发跳过，也不写进草稿。reduced motion 或 `TERM=dumb` 直接进入首页。带目标启动 Hive 时跳过动画。动画直接按差分写入终端，结束时在同一次同步刷新中清屏并画出工作面，不会留下上一帧的色块；支持同步输出的终端（Windows Terminal、iTerm2、WezTerm、Kitty 等）切换时不会闪烁。
 
 ```sh
 roast hive                                          # 打开 Deck

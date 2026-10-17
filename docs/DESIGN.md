@@ -287,7 +287,7 @@ interface ContextState {
 | `plan-view.ts`、`PlanZoom.tsx`、`ZoomPane.tsx` | 计划 / 待办预换行、独立详情导航、共享整宽渲染 |
 | `focus.ts` | 四焦点循环和成员指示解析 |
 | `diffs.ts`、`usage.ts`、`lines.ts` | 改动缓存、任务费用聚合和输出行投影 |
-| `Ignition.tsx`、`honeycomb.ts`、`wordmark.ts`、`ignition-frame.ts`、`ignition-paint.ts` | 900ms 全窗口蜂巢、几何缓存、精确字标、逐格帧与直写差分绘制 |
+| `Ignition.tsx`、`honeycomb.ts`、`wordmark.ts`、`ignition-frame.ts`、`ignition-paint.ts` | 1300ms 全窗口蜂巢、几何缓存、精确字标、逐格帧与直写差分绘制 |
 | `hitmap.ts`、`deck-mouse.ts`、`AgentMenu.tsx`、`tabs.ts` | 共享布局命中、指针路由、成员菜单和页签几何 |
 | `Guides.tsx`、`DeckHelp.tsx`、`components/KeyBar.tsx` | 空状态、专属帮助和 Deck / Chat 共用的可点击键位提示 |
 | `status.ts`、`interrupt.ts`、`QueueLine.tsx` | 统一状态栏、Ctrl+C 状态机与排队条 |
@@ -335,11 +335,12 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 ### 主题与动画
 
 - `theme.tsx` 定义语义色（accent、muted、success、warn、danger、diffAdd、diffDel 等）和四套主题。默认主题是 aurora，主色为 `#22d3ee → #3ddbd9 → #a78bfa` 渐变；ember 为 `#ff4e1a → #ff7a18 → #ffb347`。真彩色不可用时降级到 256 色或 16 色；`NO_COLOR`、`FORCE_COLOR=0` 或 `TERM=dumb` 时使用 mono。
-- `components/useSpinner.ts` 让所有旋转动画共用一个 80 毫秒的计时器，没有订阅者时停止。`motion.ts` 处理面板的颜色过渡。`hive/Ignition.tsx` 取代 Startup，ASCII 蜂巢铺满视口，从中央王台向外点火，字标逐列显示，持续 900 毫秒后直接进入工作面；可跳过并传递可打印字符。reduced motion、TERM=dumb 或有初始任务时跳过，尺寸不足时降级为单行或 ROAST。
+- `components/useSpinner.ts` 让所有旋转动画共用一个 80 毫秒的计时器，没有订阅者时停止。`motion.ts` 处理面板的颜色过渡。`hive/Ignition.tsx` 取代 Startup，ASCII 蜂巢铺满视口，从蜂王格向外点火，字标逐列显示，从首帧写入完成后持续 1300 毫秒再进入工作面；帧时间与结束判定使用同一个时钟，不在首帧之前启动结束倒计时。按键或鼠标左键按下可跳过并传递可打印字符；忽略 kitty release、滚轮、鼠标释放和终端回复。reduced motion、TERM=dumb 或有初始任务时跳过，尺寸不足时降级为单行或 ROAST。
+- `terminal-capabilities.ts` 在第一次 Ink `render()` 前探测 kitty 键盘协议，结果在进程内缓存，信任、供应商配置与工作面三个入口都显式选择 enabled / disabled，不再使用 Ink 的 auto 查询。stdin / stdout 均为 TTY 且 TERM 非 dumb 时，先把 stdin 切到 raw 模式、安装独占的回复监听，再写 `CSI ? u` 和作为结束哨兵的 DA1 `CSI c`；DA1 回复到达或 225ms 超时后移除监听，消费查询回复，把其余字节原样 unshift 回 stdin，恢复原 raw 状态后交给 Ink。支持分块回复和启动瞬间的用户输入，查询期间不会发生 cooked 回显。Windows 使用与 Ink 相同的 Node raw TTY 输入通道，读到 kitty 回复才启用；不能开启 raw 模式时不发查询，未回复则保持关闭。`terminal-replies.ts` 识别带或不带 ESC 的完整 kitty 标志、DA1/DA2、DECRPM、CPR、焦点和 OSC 回复，在动画与 InputBox 中再次过滤，防止迟到回复跳过动画或污染草稿。
 - 启动动画不经过 React / Ink 绘制：组件渲染 null，Ink 在动画期间不写任何输出；layout effect 按 16ms 节拍（Windows 计时器一个 tick，约 60fps）计算整帧，`ignition-paint.ts` 只把变化的格子写成光标定位 + SGR，每帧一次写入并包在同步输出（DEC 2026）中，stdout 有积压时跳过该帧。颜色按 `getColorDepth` 降级到 256 / 16 色，与 chalk 的换算一致；NO_COLOR 等只保留粗体与暗色。逐 span 生成 React 元素再经 Ink 布局，大窗口单帧就会超过帧预算，所以动画改为直写。
 - 交接：动画卸载时 layout effect 的清理先于 Ink 渲染下一棵树执行，此时写入 `同步开始 + 清屏 + 光标归位`，Ink 随后的首帧是从光标处整屏写出，并以自己的同步结束收尾，所以清屏与工作面首帧在同一次同步更新内完成，最后一帧的任何格子都不会残留（Ink 只做行级差分，Windows 控制台已知会留下旧帧）。120ms 后补一个同步结束兜底；Ctrl+C 退出时不清屏。尺寸变化后 300ms 内整帧重绘，覆盖 resize 重绘写出的清屏。
 - `honeycomb.ts` 是纯平顶六边形生成器：蜂房宽 L+2s、高 2s+1，原点为 x=c(L+s)+dx、y=2sq+(奇数列?s:0)+dy，共享边字符一致；四周多生成一圈再裁剪。按 XL / L / M / S 档生成，王台剔除交叠蜂房，选取正上方最近的完整蜂王格。几何按 columns、rows、tier 缓存，限制 8 项。
-- `wordmark.ts` 的 Big 字标由 R/O/A/S/T 五块逐行拼接，每块间一空格，六行各 48 列。`ignition-frame.ts` 按归一化距离计算点火时间：光环从王台外沿立即出发，440ms 内扫过全窗，每格内部用 @/#/*/+/:/. 燃烧 180ms，轮廓随后经暗 accent 冷却回静止边框，约 18% 固定 hash 余烬只在冷却前半段出现；约 780ms 后全部稳定，最后一帧只有字标、副标题、信息行和蜂王格（最后绘制，共享边也点亮）带颜色。帧以逐格字符和样式表示，宽字符后一格为空串。标题版本取自 package.json。缩放只换几何，不重置 900ms 时钟；mono 仅用粗体与暗色。
+- `wordmark.ts` 的 Big 字标由 R/O/A/S/T 五块逐行拼接，每块间一空格，六行各 45 列，A 使用与 O 相同风格的平顶轮廓，五个字母共享顶线和底线。大小字标都按整个块的宽度居中，各行固定从 `block.x` 写出。王台宽度随字标计算。`ignition-frame.ts` 按距蜂王格的归一化距离计算点火时间：蜂王格立即亮起，60ms 后光环向外扩散，600ms 内扫过全窗，每格内部用 @/#/*/+/:/. 燃烧 180ms，轮廓随后经暗 accent 冷却 160ms 回静止边框，约 18% 固定 hash 余烬只在冷却前半段出现；1000ms 时全部稳定，完成帧保持 300ms。蜂王格最后绘制以覆盖共享边，也随时间冷却；完成帧所有蜂房均为静止样式，只有字标、副标题、信息行带颜色。字标在 300–800ms 逐列揭示，800ms 显示副标题，920ms 显示信息行。帧以逐格字符和样式表示，宽字符后一格为空串。标题版本取自 package.json。缩放只换几何，不重置 1300ms 时钟；mono 仅用粗体与暗色。
 - `terminal.tsx` 提供 ASCII、减少动画、gutter、mouse 和 hints 偏好；TERM=dumb 自动启用 ASCII 和减少动画。
 
 ### 命令

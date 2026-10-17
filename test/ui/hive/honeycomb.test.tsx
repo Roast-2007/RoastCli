@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from 'ink-testing-library';
 import { displayWidth } from '../../../src/core/text-width.js';
 import { generateHoneycomb, hiveGeometry, ignitionSize } from '../../../src/ui/hive/honeycomb.js';
-import { BIG_ROAST_LOGO } from '../../../src/ui/hive/wordmark.js';
+import { BIG_ROAST_LOGO, LETTERS, ROAST_LOGO } from '../../../src/ui/hive/wordmark.js';
 import { HIVE_SUBTITLE, ignitionCells, SETTLED_MS } from '../../../src/ui/hive/ignition-frame.js';
 import { Ignition, IGNITION_MS } from '../../../src/ui/hive/Ignition.js';
 import type { Session } from '../../../src/agent/session.js';
@@ -10,12 +10,12 @@ import { VERSION } from '../../../src/core/version.js';
 import { clearsAreSynchronized, screenOf } from './vt.js';
 // Literal golden fixtures copied from the revision's hand-drawn source.
 const GOLDEN = [
-  " _____     ____                 _____   _______ ",
-  "|  __ \\   / __ \\       /\\      / ____| |__   __|",
-  "| |__) | | |  | |     /  \\    | (___      | |   ",
-  "|  _  /  | |  | |    / /\\ \\    \\___ \\     | |   ",
-  "| | \\ \\  | |__| |   / ____ \\   ____) |    | |   ",
-  "|_|  \\_\\  \\____/   /_/    \\_\\ |_____/     |_|   "
+  " _____     ____     ____     _____   _______ ",
+  "|  __ \\   / __ \\   / __ \\   / ____| |__   __|",
+  "| |__) | | |  | | | |__| | | (___      | |   ",
+  "|  _  /  | |  | | |  __  |  \\___ \\     | |   ",
+  "| | \\ \\  | |__| | | |  | |  ____) |    | |   ",
+  "|_|  \\_\\  \\____/  |_|  |_| |_____/     |_|   "
 ];
 const SAMPLES = {
   "L": [
@@ -55,7 +55,7 @@ const SAMPLES = {
     "/  \\__/  \\__/  \\__/"
   ]
 };
-// The ignition tests wait for the real 900ms animation; coverage and concurrent
+// The ignition tests wait for the real 1300ms animation; coverage and concurrent
 // workers on hosted runners can push that past the default 5s.
 describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
   it('reproduces every source sample character and has no conflicting shared edges', () => {
@@ -66,9 +66,26 @@ describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
       expect(() => generateHoneycomb(200, 60, tier, { checkConflicts: true })).not.toThrow();
     }
   });
-  it('preserves all six 48-column wordmark rows including letter spacing', () => {
+  it('preserves all six 45-column wordmark rows with aligned tops and baselines', () => {
     expect(BIG_ROAST_LOGO).toEqual(GOLDEN);
-    expect(BIG_ROAST_LOGO.map(line => line.length)).toEqual([48, 48, 48, 48, 48, 48]);
+    expect(BIG_ROAST_LOGO.map(line => line.length)).toEqual([45, 45, 45, 45, 45, 45]);
+    for (const letter of LETTERS) {
+      expect(letter[0]).toContain('_');
+      expect(letter[5]).toContain('_');
+      expect(new Set(letter.map(line => line.length)).size).toBe(1);
+      expect(letter.join('')).toMatch(/^[\x20-\x7e]+$/);
+    }
+  });
+  it('centers the wordmark as one block at odd and even widths in every tier', () => {
+    for (const [columns, rows] of [[40,12],[41,12],[80,24],[81,24],[100,30],[101,30],[160,50],[161,50]] as const) {
+      const g = hiveGeometry(columns, rows), frame = ignitionCells(g, IGNITION_MS, 'facts');
+      const expected = columns >= 100 ? BIG_ROAST_LOGO : ROAST_LOGO;
+      expect(g.logo).toBe(expected);
+      expected.forEach((line, row) => {
+        expect(frame.chars[g.block.y + row]!.slice(g.block.x, g.block.x + g.block.w).join('')).toBe(line.padEnd(g.block.w));
+      });
+      expect(Math.abs(g.block.x - (columns - g.block.x - g.block.w))).toBeLessThanOrEqual(1);
+    }
   });
   it('selects tiers at both dimension boundaries', () => {
     for (const [columns, rows, tier] of [[150,44,'XL'],[149,44,'L'],[150,43,'L'],[100,30,'L'],[99,30,'M'],[100,29,'M'],[64,18,'M'],[63,18,'S'],[64,17,'S'],[40,10,'S'],[39,10,'line'],[40,9,'line'],[24,3,'line'],[23,3,'tiny'],[24,2,'tiny']] as const) expect(ignitionSize(columns, rows)).toBe(tier);
@@ -87,7 +104,7 @@ describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
       expect(Math.abs(queen.cx - columns / 2)).toBeLessThan(15);
     }
   });
-  it('keeps every outline, burns outward and settles with colour only on the queen and the titles', () => {
+  it('ignites the queen first, burns outward and settles every cell back to the resting border', () => {
     const g = hiveGeometry(200,60), facts = 'p:m · 中文👩‍💻 · 12 agents · worktree 开';
     const inChamber = (x: number, y: number) => x >= g.chamber.x && x < g.chamber.x + g.chamber.w && y >= g.chamber.y && y < g.chamber.y + g.chamber.h;
     let burning = 0;
@@ -99,14 +116,16 @@ describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
       });
     }
     expect(burning).toBeGreaterThan(0);
+    const first = ignitionCells(g, 0, facts), queen = g.cells[g.queen!]!;
+    expect(queen.outline.every(([x,y]) => first.styles[y * 200 + x] !== 0)).toBe(true);
+    expect(g.cells.filter(cell => cell.id !== queen.id).every(cell => cell.interior.every(([x,y]) => x < 0 || y < 0 || x >= 200 || y >= 60 || first.chars[y]![x] === ' '))).toBe(true);
     const settled = ignitionCells(g, SETTLED_MS, facts), held = ignitionCells(g, IGNITION_MS, facts);
     expect(held.chars).toEqual(settled.chars);
     expect([...held.styles]).toEqual([...settled.styles]);
-    const queen = new Set(g.cells[g.queen!]!.outline.map(([x, y]) => `${x},${y}`));
     held.chars.forEach((row, y) => row.forEach((ch, x) => {
       if (inChamber(x, y)) return;
       expect(ch).toBe(g.grid[y]![x]);
-      if (ch.trim()) expect(held.styles[y * 200 + x]).toBe(queen.has(`${x},${y}`) ? 1 : 0);
+      expect(held.styles[y * 200 + x]).toBe(0);
     }));
     expect(held.chars.map(row => row.join('')).join('\n')).toContain(HIVE_SUBTITLE);
     expect(HIVE_SUBTITLE).toContain(`v${VERSION}`);
@@ -118,9 +137,9 @@ describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
     try {
       await vi.advanceTimersByTimeAsync(500);
       screen.rerender(<Ignition session={session} height={19} columns={58} onDone={done} onExit={() => {}} />);
-      await vi.advanceTimersByTimeAsync(399); expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(IGNITION_MS - 501); expect(done).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1); expect(done).toHaveBeenCalledOnce();
-      expect(IGNITION_MS).toBe(900);
+      expect(IGNITION_MS).toBe(1300);
       // The resized geometry is painted in full; the settled frame is what the terminal shows.
       const shown = screenOf(screen.frames, 58, 19);
       expect(shown.join('\n')).toContain('H   I   V   E');

@@ -9,7 +9,7 @@ import { emptyUsage } from '../../../src/core/types.js';
 import type { Session } from '../../../src/agent/session.js';
 import { screenOf } from './vt.js';
 const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
-// Waits for the real 900ms ignition; hosted runners with coverage can exceed the default 5s.
+// Waits for the real 1300ms ignition; hosted runners with coverage can exceed the default 5s.
 describe('quiet Hive chrome', { timeout: 20_000 }, () => {
   it('prioritizes interruption, clears a draft and arms exit for exactly two seconds', () => {
     expect(ctrlC(true, 'draft', 100, 200)).toEqual({ action: 'interrupt', armedAt: null });
@@ -30,7 +30,7 @@ describe('quiet Hive chrome', { timeout: 20_000 }, () => {
     expect(disappears('^5.0k')).toBeLessThan(disappears('$0.08'));
     expect(statusText(120, 6, { ...p, cost: null }).left).toContain('未知');
   });
-  it('uses exact size fallbacks and completes the monochrome animation at 900ms', async () => {
+  it('uses exact size fallbacks and completes the monochrome animation at 1300ms', async () => {
     expect(ignitionSize(64, 18)).toBe('M'); expect(ignitionSize(60, 12)).toBe('S'); expect(ignitionSize(80, 6)).toBe('line'); expect(ignitionSize(23, 20)).toBe('tiny');
     vi.useFakeTimers();
     const done = vi.fn(), session = { log: { header: { cwd: process.cwd() } }, config: { swarm: { maxAgents: 12 } }, providerName: 'p', model: 'm' } as Session;

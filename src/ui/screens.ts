@@ -18,6 +18,7 @@ import { TrustPanel } from './components/TrustPanel.js';
 import type { EditorState } from './input/editor.js';
 import { checkForUpdate, updateNotice, type LatestRelease } from '../cli/update.js';
 import { terminalEffects } from './hive/terminal-effects.js';
+import { kittyKeyboardMode } from './terminal-capabilities.js';
 
 /** Clear while Ink still knows the activity height/caret, before losing its renderer state. */
 export async function releaseScreen(instance: Instance, inline: boolean, onFlushed?: () => void): Promise<void> {
@@ -30,12 +31,13 @@ export async function releaseScreen(instance: Instance, inline: boolean, onFlush
 }
 
 export async function runProviderWizard(cwd: string): Promise<boolean> {
+  const keyboardMode = await kittyKeyboardMode();
   let saved = false;
   const element = createElement(ProviderWizard, { cwd, onExit: (result: boolean) => { saved = result; instance.unmount(); } });
   const instance = render(element, {
     exitOnCtrlC: false,
     alternateScreen: true,
-    kittyKeyboard: { mode: 'auto' },
+    kittyKeyboard: { mode: keyboardMode },
   });
   const stop = bindResizeRepaint(process.stdout, instance, () => element);
   try { await instance.waitUntilExit(); } finally { stop(); }
@@ -43,12 +45,13 @@ export async function runProviderWizard(cwd: string): Promise<boolean> {
 }
 
 export async function runTrustPrompt(cwd: string): Promise<boolean> {
+  const keyboardMode = await kittyKeyboardMode();
   let trusted = false;
   const element = createElement(TrustPanel, { cwd, onExit: (result: boolean) => { trusted = result; instance.unmount(); } });
   const instance = render(element, {
     exitOnCtrlC: false,
     alternateScreen: true,
-    kittyKeyboard: { mode: 'auto' },
+    kittyKeyboard: { mode: keyboardMode },
   });
   const stop = bindResizeRepaint(process.stdout, instance, () => element);
   try { await instance.waitUntilExit(); } finally { stop(); }
@@ -56,6 +59,7 @@ export async function runTrustPrompt(cwd: string): Promise<boolean> {
 }
 
 export async function runInteractive(session: Session, opts: { initialPrompt?: import('../agent/runtime.js').RuntimeInput; home?: 'hive' | 'chat' } = {}): Promise<void> {
+  const keyboardMode = await kittyKeyboardMode();
   let store = createUiStore();
   const effects = terminalEffects(process.stdout, session.log.header.cwd, session.config.ui);
   effects.bind(store);
@@ -95,7 +99,7 @@ export async function runInteractive(session: Session, opts: { initialPrompt?: i
     displayed = element;
     if (instance) instance.rerender(element);
     else {
-      instance = render(element, { exitOnCtrlC: false, alternateScreen: true, maxFps: 30, incrementalRendering: true, kittyKeyboard: { mode: 'auto' } });
+      instance = render(element, { exitOnCtrlC: false, alternateScreen: true, maxFps: 30, incrementalRendering: true, kittyKeyboard: { mode: keyboardMode } });
       watch(instance);
       stopResize = bindResizeRepaint(process.stdout, instance, () => displayed);
     }
