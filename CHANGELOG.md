@@ -2,6 +2,37 @@
 
 安装包和校验文件见 [GitHub Releases](https://github.com/Roast-2007/RoastCli/releases)。
 
+## 0.8.0 - 2026-10-18
+
+新增
+
+- Hive 任务图：Queen 用 `plan_tasks` 定义任务、依赖、写入范围（scope）、verify、重试次数和评审轮数，`run_tasks` 按依赖自动派发，并发 writer 不超过 n，scope 可能重叠的 writer 自动顺延，上游报告自动交给下游。只在需要合并、任务失败、收到消息或超时时回到 Queen，等待期间不消耗 token。改动仍由 Queen 用 `merge_worktree` 审阅合并。
+- 验证门禁：任务图和 `spawn_agent` 可以指定 `verify` 命令。成员必须在最后一次修改文件之后成功执行这些命令，才能 report done；没有 report 就结束时，自动报告降为 partial。
+- 续做与自动评审：`spawn_agent` 的 `continue_from` 在已停止成员的 worktree 上接着做。任务失败或只完成一部分时按 `retries` 自动续做；开启 `review` 后由 critic 在 writer 的 worktree 中评审，提出的问题自动交给续做的 writer，最多 3 轮。
+- scope 守卫拒绝 writer 在范围外直接改文件，Queen 可以随时放宽。蜂群笔记：成员把构建命令、约定和坑写到 `/colony/notes/`，之后派生的成员在角色卡中看到最近 10 条。
+- Deck 计划页显示就绪、评审中、待合并、阻塞、已中断等状态，以及尝试序号和未完成的依赖；详情显示 scope、verify、评审轮数和每次尝试。
+
+变更
+
+- auto、fanout、critique 策略改用任务图；best-of-n 仍手工派发候选并由 judge 比较，research 只派 scout。
+- `swarm.maxAgents` 默认值从 12 提高到 20，续做、重试和评审成员都计入。
+- 启动动画从第一帧写出后开始计时，总长约 1.3 秒：蜂王格先点火，光环扩散后整体冷却，完成帧停留约 0.3 秒。
+- 大小 ROAST 字标整块对齐，大字标的 A 改为平顶，五个字母顶线一致；完成帧不再留下颜色不同的蜂王格。
+- 任务图启动后，`/mission/plan` 由引擎维护，直接 `board_write` 会提示改用 `plan_tasks`。
+
+修复
+
+- iTerm2 3.7、kitty、Ghostty、WezTerm 等会回复键盘协议查询的终端上，启动动画只播一帧就结束，输入框里还出现 `[?0u`。现在启动前先探测终端并消费回复，支持的终端照常启用 kitty 键盘协议。
+- 按键释放、鼠标滚轮和终端回复不再跳过启动动画，也不会写进输入框。
+- `topic:<任务 id>` 消息发给该任务的活跃成员，之前这类地址没有接收者。
+- 同一批工具调用中，report 能看到前面写入和验证的结果；成员 report 之后不能再修改工作区。
+
+兼容性
+
+- 任务图保存在 Hive 黑板中，没有新增日志事件类型。0.8 可以恢复 0.7 的会话；0.7 读取 0.8 的日志时把新工具调用当作历史内容，不能继续调度任务图。
+- 恢复会话后，没有活跃成员的未完成任务显示为 interrupted，需要 Queen 用 `plan_tasks` 的 `retry` 明确继续，不会自动重新执行。
+- scope 不检查 bash 命令，bash 仍按普通权限和检查点处理。
+
 ## 0.7.0 - 2026-10-10
 
 新增
