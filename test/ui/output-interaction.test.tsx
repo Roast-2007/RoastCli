@@ -160,6 +160,7 @@ describe('富文本输出与任意工具的真实终端交互', () => {
       f.tty.rows = 40;
       f.tty.emit('resize');
       await tick(100);
+      await f.instance.waitUntilRenderFlush();
       expect(f.tty.frame()).toContain(before.trim());
       await f.send('\r');
       expect(f.tty.frame()).toContain('w1 worker · 输出');
