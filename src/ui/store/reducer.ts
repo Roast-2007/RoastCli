@@ -30,7 +30,8 @@ export type DisplayItem =
   | { id: number; kind: 'mission'; missionId: string; goal: string; strategy: string; n: number; turn: number; startedAt?: number }
   | { id: number; kind: 'user'; text: string }
   | { id: number; kind: 'markdown'; text: string; partial?: boolean }
-  | { id: number; kind: 'reasoning'; text: string }
+  /** durationMs / endedAt only exist for live thinking; replayed thinking has no reliable timing. */
+  | { id: number; kind: 'reasoning'; text: string; durationMs?: number; endedAt?: number }
   | { id: number; kind: 'tool'; tool: ToolView }
   | { id: number; kind: 'tool-group'; tools: ToolView[] }
   | { id: number; kind: 'notice'; text: string; tone: Tone; quiet?: boolean }
@@ -40,6 +41,7 @@ export interface AgentView {
   items: DisplayItem[];
   pending: string;
   reasoning: string;
+  reasoningStartedAt?: number;
   tools: ToolView[];
   running: boolean;
   turnStartedAt: number | null;
@@ -111,17 +113,24 @@ export function groupNewTools(view: AgentView, start: number): AgentView {
   return grouped ? { ...view, items: [...view.items.slice(0, start), ...output] } : view;
 }
 
-/** 把活动区的流式文本与思考全部定稿 */
-function flushStream(v: AgentView): AgentView {
-  const items: NewItem[] = [];
-  if (v.reasoning.trim()) items.push({ kind: 'reasoning', text: v.reasoning.trim() });
-  if (v.pending.trim()) items.push({ kind: 'markdown', text: v.pending.trim() });
-  return { ...pushItems(v, ...items), pending: '', reasoning: '' };
+/** 思考定稿：记录用时与结束时刻，界面据此短暂停留后折叠 */
+function finishReasoning(v: AgentView, now: number): AgentView {
+  const text = v.reasoning.trim();
+  const base = { ...v, reasoning: '', reasoningStartedAt: undefined };
+  if (!text) return base;
+  const durationMs = v.reasoningStartedAt === undefined ? 0 : now - v.reasoningStartedAt;
+  return pushItems(base, { kind: 'reasoning', text, ...(durationMs > 0 ? { durationMs, endedAt: now } : {}) });
 }
 
-function appendText(v: AgentView, text: string): AgentView {
+/** 把活动区的流式文本与思考全部定稿 */
+function flushStream(v: AgentView, now = 0): AgentView {
+  const base = finishReasoning(v, now);
+  return { ...(base.pending.trim() ? pushItems(base, { kind: 'markdown', text: base.pending.trim() }) : base), pending: '' };
+}
+
+function appendText(v: AgentView, text: string, now: number): AgentView {
   // 正文开始时思考已结束：先定稿思考
-  const base = v.reasoning.trim() ? { ...pushItems(v, { kind: 'reasoning', text: v.reasoning.trim() }), reasoning: '' } : v;
+  const base = finishReasoning(v, now);
   const { complete, rest } = splitStreaming(base.pending + text);
   return { ...pushItems(base, ...complete.map((t) => ({ kind: 'markdown' as const, text: t }))), pending: rest };
 }
@@ -129,7 +138,7 @@ function appendText(v: AgentView, text: string): AgentView {
 export function applyEvent(v: AgentView, ev: UiEvent, now: number): AgentView {
   switch (ev.type) {
     case 'hive/mission':
-      return pushItems(flushStream(v), {
+      return pushItems(flushStream(v, now), {
         kind: 'mission',
         missionId: ev.missionId,
         goal: ev.goal,
@@ -141,9 +150,14 @@ export function applyEvent(v: AgentView, ev: UiEvent, now: number): AgentView {
     case 'turn-start':
       return { ...v, running: true, turnStartedAt: now, turnUsage: emptyUsage(), step: 0, tools: [] };
     case 'text-delta':
-      return appendText({ ...v, streamStartId: v.streamStartId ?? v.nextId }, ev.text);
+      return appendText({ ...v, streamStartId: v.streamStartId ?? v.nextId }, ev.text, now);
     case 'reasoning-delta':
-      return { ...v, streamStartId: v.streamStartId ?? v.nextId, reasoning: v.reasoning + ev.text };
+      return {
+        ...v,
+        streamStartId: v.streamStartId ?? v.nextId,
+        reasoning: v.reasoning + ev.text,
+        reasoningStartedAt: v.reasoningStartedAt ?? now,
+      };
     case 'stream-reset':
       return {
         ...v,
@@ -151,13 +165,14 @@ export function applyEvent(v: AgentView, ev: UiEvent, now: number): AgentView {
         streamStartId: undefined,
         pending: '',
         reasoning: '',
+        reasoningStartedAt: undefined,
       };
     case 'stream-commit':
       return { ...v, streamStartId: undefined };
     case 'partial':
       return pushItems(applyEvent(v, { type: 'stream-reset' }, now), { kind: 'markdown', text: ev.text, partial: true });
     case 'tool-call-start': {
-      const flushed = flushStream(v);
+      const flushed = flushStream(v, now);
       return {
         ...flushed,
         tools: [...flushed.tools, { callId: ev.callId, name: ev.name, args: ev.args, status: 'running', preview: '', durationMs: 0 }],
@@ -189,7 +204,7 @@ export function applyEvent(v: AgentView, ev: UiEvent, now: number): AgentView {
         step: v.step + 1,
       };
     case 'turn-end': {
-      const flushed = flushStream(v);
+      const flushed = flushStream(v, now);
       const leftover = flushed.tools.map((t) => ({
         kind: 'tool' as const,
         tool: { ...t, output: t.output ?? t.live, status: 'interrupted' as const },
@@ -206,7 +221,7 @@ export function applyEvent(v: AgentView, ev: UiEvent, now: number): AgentView {
     case 'error':
       return ev.error.code === 'ABORTED'
         ? v
-        : pushItems(flushStream(v), { kind: 'notice', text: `[${ev.error.code}] ${ev.error.message}`, tone: 'error' });
+        : pushItems(flushStream(v, now), { kind: 'notice', text: `[${ev.error.code}] ${ev.error.message}`, tone: 'error' });
     case 'notice':
       return pushItems(v, { kind: 'notice', text: ev.text, tone: 'info' });
     case 'retry':
@@ -218,7 +233,7 @@ export function applyEvent(v: AgentView, ev: UiEvent, now: number): AgentView {
     case 'waiting':
       return pushItems(v, { kind: 'notice', text: `等待：${ev.reason}`, tone: 'info' });
     case 'user-injected':
-      return pushItems(flushStream(v), { kind: 'user', text: ev.text });
+      return pushItems(flushStream(v, now), { kind: 'user', text: ev.text });
     case 'queue-restored':
       return v;
   }

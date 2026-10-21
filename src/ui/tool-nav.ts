@@ -16,3 +16,8 @@ export function latestTool(view: AgentView): ToolView | undefined {
   }
   return undefined;
 }
+/** 运行中的 agent 此刻在做什么：工具名、思考中或输出中 */
+export function activityOf(view: AgentView | undefined): string | undefined {
+  if (!view?.running) return undefined;
+  return view.tools.at(-1)?.name ?? (view.reasoning.trim() ? '思考中' : view.pending.trim() ? '输出中' : undefined);
+}

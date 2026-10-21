@@ -90,8 +90,8 @@ describe('Mission Control', () => {
     await sleep(50);
     const frame = lastFrame()!;
     expect(frame).toContain('ROAST HIVE');
-    expect(frame).toContain('queen [queen]');
-    expect(frame).toContain('s1 [scout]');
+    expect(frame).toContain('queen 空闲');
+    expect(frame).toContain('✓ s1 done');
     stdin.write('\x1b[17~'); await sleep(30);
     stdin.write('6');
     await sleep(30);

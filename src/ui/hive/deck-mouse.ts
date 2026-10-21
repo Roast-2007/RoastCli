@@ -12,6 +12,7 @@ export interface MouseActions {
   mode(): void;
   strategy(): void;
   output?(target: Extract<Target, { kind: 'output-row' }>): void;
+  think?(target: Extract<Target, { kind: 'output-row' }>): void;
   plan?(target: Extract<Target, { kind: 'plan-row' | 'todo-row' }>): void;
   planDetail?(target: Extract<Target, { kind: 'plan-detail' | 'plan-member' }>): void;
   zoom?: boolean;
@@ -63,7 +64,8 @@ export function createDeckMouse() {
         if (target.kind === 'hint') actions.hint(target.action);
         if (target.kind === 'status-mode') actions.mode();
         if (target.kind === 'strategy-chip') actions.strategy();
-        if (target.kind === 'output-row' && doubleClick(actions.zoom ? `tool:${target.callId ?? 'exit'}` : `output:${target.agentId}`))
+        if (target.kind === 'output-row' && target.thinkId !== undefined) actions.think?.(target);
+        else if (target.kind === 'output-row' && doubleClick(actions.zoom ? `tool:${target.callId ?? 'exit'}` : `output:${target.agentId}`))
           actions.output?.(target);
       }
     }

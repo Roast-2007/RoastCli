@@ -11,7 +11,7 @@ import type { Session } from '../agent/session.js';
 import { createUiStore, type UiStore } from './store/store.js';
 import { createUiController, type UiController } from './controller.js';
 import type { DisplayItem } from './store/reducer.js';
-import { latestTool, toolsOf } from './tool-nav.js';
+import { activityOf, latestTool, toolsOf } from './tool-nav.js';
 import { Markdown } from './markdown/Markdown.js';
 import { ToolCard, ToolDetail } from './components/ToolCard.js';
 import { formatCost, gitBranch } from './status-info.js';
@@ -264,9 +264,7 @@ function Shell({
 
   const activity = useCallback(
     (id: string) => {
-      const v = ui.agents[id];
-      const tool = v?.tools[0];
-      return tool ? tool.name : v?.reasoning ? '思考中' : v?.pending ? '输出中' : '运行中';
+      return activityOf(ui.agents[id]) ?? '运行中';
     },
     [ui],
   );

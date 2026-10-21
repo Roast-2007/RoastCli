@@ -193,7 +193,7 @@ describe('富文本输出与任意工具的真实终端交互', () => {
       expect(f.tty.frame()).toContain('工具 2/2');
       expect(f.tty.frame()).toContain('result latest.txt');
       await f.send('\x1b');
-      expect(f.tty.frame()).toContain('queen queen · 输出');
+      expect(f.tty.frame()).toContain('queen · 输出');
       expect(f.tty.frame()).toContain('earlier.txt');
       expect(f.draft.state?.lines.join('')).toBe('保留草稿');
       markdown(f.store, '新流式内容');
@@ -220,14 +220,14 @@ describe('富文本输出与任意工具的真实终端交互', () => {
       await f.send('2');
       expect(f.tty.frame()).toContain('窄屏输出');
       await f.send('\r');
-      expect(f.tty.frame()).toContain('queen queen · 输出');
+      expect(f.tty.frame()).toContain('queen · 输出');
       await f.send('\x1b');
       f.tty.rows = 7;
       f.tty.emit('resize');
       await tick(100);
       await f.send('\r');
       await clickTwice(f, 3, 1);
-      expect(f.tty.frame()).not.toContain('queen queen · 输出');
+      expect(f.tty.frame()).not.toContain('queen · 输出');
     } finally {
       await f.close();
     }

@@ -99,7 +99,7 @@ export function MissionPane({
   const suffix = tabMemberSuffix(
     metrics.width - 2,
     tab,
-    member ? terminalText(`${member.id === 'main' ? 'queen' : agentLabel(member)} ${member.role}`) : undefined,
+    member ? terminalText(member.id === 'main' ? 'queen' : `${agentLabel(member)} ${member.role}`) : undefined,
   );
   const tabs = missionTabs(Math.max(0, metrics.width - 2 - displayWidth(suffix)), tab, signals, ascii);
   const tabWidth = tabs.length ? tabs.at(-1)!.x + tabs.at(-1)!.width : 0;

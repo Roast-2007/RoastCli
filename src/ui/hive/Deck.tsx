@@ -52,6 +52,7 @@ import type { ToolDetailActions } from '../components/ToolDetail.js';
 import { terminalText } from '../../core/terminal-text.js';
 import { strategyLabel } from '../strategy.js';
 import { parsePlan } from './plan.js';
+import { thinkingOpen, thinkingState, toggleThinkingAll, toggleThinkingItem, useThinkingLinger } from '../thinking.js';
 
 export interface DeckProps {
   session: Session;
@@ -177,20 +178,26 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
   };
   const output = useMemo(createOutputRows, []),
     fullOutput = useMemo(createOutputRows, []);
+  const outputAgent = current?.id ?? 'main';
+  const thinking = useMemo(() => thinkingState({ thinking: ui.meta.thinking }, session.config.ui?.thinking), [ui.meta.thinking, session]),
+    lingering = useThinkingLinger(selectedView);
+  const thoughts = useMemo(
+    () => ({ open: (id: number) => thinkingOpen(thinking, outputAgent, id), lingering }),
+    [thinking, outputAgent, lingering],
+  );
+  const paneRows = (view: NonNullable<typeof selectedView>, display = thoughts) =>
+    output(view, paneMetrics(layout.mission, layout.body).width, ascii, 0, 0, true, display);
   const outputRows = useMemo(
-    () =>
-      selectedView && tab === 1 && !layout.compact
-        ? output(selectedView, paneMetrics(layout.mission, layout.body).width, ascii, 0, 0, true)
-        : [],
-    [output, selectedView, tab, layout.compact, layout.mission, layout.body, ascii],
+    () => (selectedView && tab === 1 && !layout.compact ? paneRows(selectedView) : []),
+    [output, selectedView, tab, layout.compact, layout.mission, layout.body, ascii, thoughts],
   );
   const padding = outputPadding(columns, session.config.ui?.markdown?.padding);
   const zoomRows = useMemo(
     () =>
       selectedView && zoom
-        ? fullOutput(selectedView, Math.max(1, columns - 2 * padding), ascii, session.config.ui?.markdown?.spacing ?? 1)
+        ? fullOutput(selectedView, Math.max(1, columns - 2 * padding), ascii, session.config.ui?.markdown?.spacing ?? 1, 0, false, thoughts)
         : [],
-    [fullOutput, selectedView, zoom, columns, padding, ascii, session],
+    [fullOutput, selectedView, zoom, columns, padding, ascii, session, thoughts],
   );
   const zoomCount = Math.max(0, layout.body - 1),
     zoomScroll = useScroll(zoomRows.length, zoomCount);
@@ -266,6 +273,22 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     nav.current.offset = Math.max(0, Math.min(maxOffset, nav.current.offset + delta));
     setOffset(nav.current.offset);
   };
+  const toggleThought = (id: number) => {
+    const next = toggleThinkingItem(thinking, outputAgent, id);
+    if (zoom) {
+      // 展开时冻结视口，全文从原位向下展开
+      if (thinkingOpen(next, outputAgent, id) && zoomFollow) {
+        zoomScroll.move(zoomStart);
+        setZoomFollow(false);
+      }
+    } else if (selectedView) {
+      // 窗格偏移按底部计：补上增减的行数，让思考标题停在原位
+      const after = paneRows(selectedView, { open: (item) => thinkingOpen(next, outputAgent, item), lingering });
+      nav.current.offset = Math.max(0, nav.current.offset + after.length - outputRows.length);
+      setOffset(nav.current.offset);
+    }
+    store.setMeta({ thinking: next });
+  };
   const select = (delta: number) => {
     const index = Math.max(0, Math.min(agents.length - 1, agents.findIndex((agent) => agent.id === current?.id) + delta));
     setSelected(agents[index]?.id ?? 'main');
@@ -314,6 +337,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       }
       if (key.tab && key.shift && focusRef.current === 'input') return controller.cycleMode();
       if (key.ctrl && input === 'o') return detail ? setDetail(false) : openDetail();
+      if (key.ctrl && input === 't') return store.setMeta({ thinking: toggleThinkingAll(thinking) });
       if (detail) {
         if (key.escape) setDetail(false);
         return;
@@ -454,7 +478,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       : {}),
     signalLines: signalLines(session, ui),
     signalPinned: pinnedSignals(ui),
-    memberLabel: current ? `${current.id === 'main' ? 'queen' : agentLabel(current)} ${current.role}` : undefined,
+    memberLabel: current ? (current.id === 'main' ? 'queen' : `${agentLabel(current)} ${current.role}`) : undefined,
     modeWidth: modeWidth(ui.meta.mode),
     strategyWidth: displayWidth(chip),
     interaction: Boolean(card),
@@ -484,6 +508,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     if (action === 'input') changeFocus('input');
     if (action === 'focus-next') changeFocus(nextFocus(focusRef.current, layout.signals > 0));
     if (action === 'tool-open') openDetail();
+    if (action === 'thinking') store.setMeta({ thinking: toggleThinkingAll(thinking) });
     if (action === 'tool-close') setDetail(false);
     if (action === 'tool-previous') toolActions.current?.previous();
     if (action === 'tool-next') toolActions.current?.next();
@@ -541,6 +566,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
             } else planZoom.close();
             changeFocus('mission');
           },
+          think: (target) => toggleThought(target.thinkId!),
           output: (target) => {
             if (!zoom) enterZoom();
             else if (target.callId) openDetail(target.callId);
@@ -670,7 +696,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
                 title={
                   planZoom.active
                     ? '计划详情 · Enter / 双击展开 · Esc 返回'
-                    : `${current?.id === 'main' ? 'queen' : current ? agentLabel(current) : ''} ${current?.role} · 输出 · ${selectedView?.running ? '运行中' : current?.parentId ? current.state : phase}`
+                    : `${current?.id === 'main' || !current ? 'queen' : `${agentLabel(current)} ${current.role}`} · 输出 · ${selectedView?.running ? '运行中' : current?.parentId ? current.state : phase}`
                 }
                 rows={planZoom.active ? planLines : zoomRows}
                 start={planZoom.active ? planZoom.start : zoomStart}

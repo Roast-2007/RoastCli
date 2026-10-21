@@ -7,6 +7,7 @@ import type { AgentView, DisplayItem } from '../store/reducer.js';
 import { argSummary } from '../components/ToolCard.js';
 import type { AgentInfo, Envelope } from '../../swarm/types.js';
 import { formatAddress } from '../../swarm/types.js';
+import { compactNumber } from './status.js';
 
 export type LineTone = 'user' | 'text' | 'tool' | 'ok' | 'error' | 'warn' | 'muted' | 'accent';
 
@@ -29,7 +30,7 @@ function itemLines(item: DisplayItem, ascii = false): Line[] {
         .filter((l) => l.trim())
         .map((l) => ({ text: l, tone: 'text' as const }));
     case 'reasoning':
-      return [{ text: `${ascii ? '...' : '💭'} ${item.text.replace(/\s+/g, ' ').slice(0, 120)}`, tone: 'muted' }];
+      return [{ text: `${ascii ? '>' : '▸'} 思考 · ${compactNumber(item.text.length)} 字`, tone: 'muted' }];
     case 'tool': {
       const t = item.tool;
       const icon =
@@ -78,7 +79,7 @@ function itemLines(item: DisplayItem, ascii = false): Line[] {
 export function agentLines(view: AgentView | undefined, ascii = false): Line[] {
   if (!view) return [{ text: '（还没有输出）', tone: 'muted' }];
   const lines = view.items.flatMap((item) => itemLines(item, ascii));
-  if (view.reasoning) lines.push({ text: `${ascii ? '...' : '💭'} 思考中… ${view.reasoning.length} 字`, tone: 'muted' });
+  if (view.reasoning) lines.push({ text: `${ascii ? '*' : '✻'} 思考中 · ${compactNumber(view.reasoning.length)} 字`, tone: 'muted' });
   if (view.pending)
     lines.push(
       ...view.pending

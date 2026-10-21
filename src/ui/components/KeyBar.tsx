@@ -46,7 +46,9 @@ export function keyHints(context: KeyContext): KeyHint[] {
     ];
   if (context.zoom)
     return [
-      ...(context.plan ? [item('双击成员', '看输出', 'output')] : [item('双击工具', '详情', 'tool-open')]),
+      ...(context.plan
+        ? [item('双击成员', '看输出', 'output')]
+        : [item('双击工具', '详情', 'tool-open'), item('Ctrl+T', '思考', 'thinking')]),
       item('↑↓', '滚动', 'scroll'),
       item('PgUp/PgDn', '翻页', 'page'),
       item('g/G', '顶/底', 'top'),
@@ -54,13 +56,19 @@ export function keyHints(context: KeyContext): KeyHint[] {
     ];
   if (screen === 'chat') {
     if (reading)
-      return [item('↑↓', '滚动', 'read-scroll'), item('PgUp/PgDn', '翻页', 'read-page'), item('End/Esc', '返回输入', 'read-close')];
+      return [
+        item('↑↓', '滚动', 'read-scroll'),
+        item('PgUp/PgDn', '翻页', 'read-page'),
+        item('End/Esc', '返回输入', 'read-close'),
+        item('Ctrl+T', '思考', 'thinking'),
+      ];
     if (running)
       return [
         item('Esc', '中断', 'interrupt'),
         item('Enter', '排队插话', 'submit'),
         item('Shift+↑↓', '阅读', 'read-page'),
         item('Ctrl+O', '工具输出', 'tool-open'),
+        item('Ctrl+T', '思考', 'thinking'),
       ];
     return [
       item('Enter', '发送', 'submit'),
@@ -84,7 +92,7 @@ export function keyHints(context: KeyContext): KeyHint[] {
     ];
   if (focus === 'mission')
     return [
-      ...(context.output ? [item('双击/Enter', '全屏输出', 'zoom-open')] : []),
+      ...(context.output ? [item('双击/Enter', '全屏输出', 'zoom-open'), item('Ctrl+T', '思考', 'thinking')] : []),
       ...(context.plan ? [item('Enter/双击', '展开计划', 'plan-open')] : []),
       item(`1-${context.tabs ?? 6}`, '切页', 'tab-next'),
       item('↑↓', '滚动', 'scroll'),

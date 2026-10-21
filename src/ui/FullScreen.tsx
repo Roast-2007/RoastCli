@@ -13,7 +13,7 @@ import { TerminalContext, terminalPreferences, useTerminal } from './terminal.js
 import { fullscreenLayout } from './layout.js';
 import { createOutputRows, outputPadding } from './output-rows.js';
 import { OutputLine } from './components/OutputLine.js';
-import { latestTool, toolsOf } from './tool-nav.js';
+import { activityOf, latestTool, toolsOf } from './tool-nav.js';
 import type { ToolDetailActions } from './components/ToolDetail.js';
 import { useScroll } from './scroll.js';
 import { parseMouse, createDoubleClick, useMouseReporting } from './mouse.js';
@@ -34,6 +34,7 @@ import { AgentsPanel, StatusLine, TodoPanel } from './components/Chrome.js';
 import { InteractionCard } from './components/InteractionCard.js';
 import { ToolDetail } from './components/ToolCard.js';
 import { formatCost, gitBranch } from './status-info.js';
+import { thinkingOpen, thinkingState, toggleThinkingAll, toggleThinkingItem, useThinkingLinger } from './thinking.js';
 
 export function FullScreen(props: AppProps) {
   const { exit } = useApp();
@@ -122,9 +123,15 @@ function Workspace({
   const padding = outputPadding(columns, session.config.ui?.markdown?.padding);
   const width = Math.max(1, columns - padding * 2);
   const transcript = useMemo(createOutputRows, []);
+  const thinking = useMemo(() => thinkingState(meta, session.config.ui?.thinking), [meta.thinking, session]),
+    lingering = useThinkingLinger(view);
   const transcriptRows = useMemo(
-    () => transcript(view, width, ascii, session.config.ui?.markdown?.spacing ?? 1, printedUpTo),
-    [transcript, view, width, ascii, session, printedUpTo],
+    () =>
+      transcript(view, width, ascii, session.config.ui?.markdown?.spacing ?? 1, printedUpTo, false, {
+        open: (id) => thinkingOpen(thinking, 'main', id),
+        lingering,
+      }),
+    [transcript, view, width, ascii, session, printedUpTo, thinking, lingering],
   );
   const count = Math.max(1, layout.body),
     scroll = useScroll(transcriptRows.length, count);
@@ -150,6 +157,9 @@ function Workspace({
     detailRef.current = true;
     setDetail(true);
   };
+  const toggleThought = (id: number) =>
+    store.setMeta((m) => ({ thinking: toggleThinkingItem(thinkingState(m, session.config.ui?.thinking), 'main', id) }));
+  const toggleThoughts = () => store.setMeta((m) => ({ thinking: toggleThinkingAll(thinkingState(m, session.config.ui?.thinking)) }));
   const closeDetail = () => {
     detailRef.current = false;
     setDetail(false);
@@ -197,8 +207,15 @@ function Workspace({
             event.x >= columns - padding
           )
             continue;
-          const callId = transcriptRows[(readingRef.current ? scroll.position() : scroll.max) + event.y - layout.header]?.callId;
-          if (callId && doubleClick.current(`tool:${callId}`)) openDetail(callId);
+          const row = transcriptRows[(readingRef.current ? scroll.position() : scroll.max) + event.y - layout.header];
+          if (row?.thinkId !== undefined) {
+            // 展开时冻结视口，让全文从原位向下展开而不是把标题顶出屏幕
+            if (!readingRef.current && !thinkingOpen(thinking, 'main', row.thinkId)) {
+              scroll.move(scroll.max);
+              read();
+            }
+            toggleThought(row.thinkId);
+          } else if (row?.callId && doubleClick.current(`tool:${row.callId}`)) openDetail(row.callId);
         }
         return;
       }
@@ -212,6 +229,7 @@ function Workspace({
       }
       if (key.tab && key.shift) return controller.cycleMode();
       if (key.ctrl && input === 'g') return onMissionControl?.();
+      if (key.ctrl && input === 't') return toggleThoughts();
       if (key.ctrl && input === 'o') {
         if (detailRef.current) closeDetail();
         else openDetail();
@@ -276,6 +294,7 @@ function Workspace({
     if (action === 'tool-previous') toolActions.current?.previous();
     if (action === 'tool-next') toolActions.current?.next();
     if (action === 'tool-open') openDetail();
+    if (action === 'thinking') toggleThoughts();
     if (action === 'tool-close') closeDetail();
     if (action === 'read-close') leaveReading();
     if (action === 'read-scroll' || action === 'read-page') {
@@ -347,7 +366,7 @@ function Workspace({
             <AgentsPanel
               onOpenDeck={onMissionControl}
               agents={meta.swarm}
-              activity={(id) => ui.agents[id]?.tools[0]?.name ?? '运行中'}
+              activity={(id) => activityOf(ui.agents[id]) ?? '运行中'}
               maxHeight={layout.agents}
             />
           ) : null}

@@ -272,7 +272,7 @@ interface ContextState {
 ### 渲染
 
 - `screens.ts` 的 `runInteractive` 只创建一个 Ink 实例（alternate screen、`maxFps` 30、`incrementalRendering`、kitty 键盘协议自动检测），通过 `rerender` 在 Hive Deck、Chat（`FullScreen.tsx`）和会话内的配置向导之间切换。首页取 `ui.home`，默认 hive，CLI 可以覆盖。store、controller 和两个工作面的独立编辑器草稿在切换时保留。首次配置向导和信任确认在此之前用单独的 `render()` 显示，旧 Mission Control 已删除。
-- 对话界面的标题、输入框和状态栏固定，中间是按行滚动的视口。`output-rows.ts` 共享 `OutputRow {spans: Span[]; callId?: string}`，Markdown 由 `markdown/rows.ts` 通过 marked 解析，代码块高亮映射主题。工具摘要、diff、错误和 live 行带各自 callId，其他行不带；WeakMap 按不可变消息对象缓存，签名含 width / ascii / spacing / compact。compact 段落间距为 0，只保留工具摘要、两行 live 尾部和一行错误；非 compact 保持 Chat 的 diff 预览。`transcript.ts` 保留兼容导出，`OutputLine` 共用 spans 绘制，所有外部文字经过 terminalText。
+- 对话界面的标题、输入框和状态栏固定，中间是按行滚动的视口。`output-rows.ts` 共享 `OutputRow {spans: Span[]; callId?: string; thinkId?: number}`，Markdown 由 `markdown/rows.ts` 通过 marked 解析，代码块高亮映射主题。工具摘要、diff、错误和 live 行带各自 callId，思考条目的行带 thinkId，其他行都不带；WeakMap 按不可变消息对象缓存，签名含 width / ascii / spacing / compact，思考条目另按 open / linger / closed 模式重算。compact 段落间距为 0，只保留工具摘要、两行 live 尾部和一行错误；非 compact 保持 Chat 的 diff 预览。错误与 live 行缩进两列，分组的只读工具合成一行，callId 指向第一个调用。`transcript.ts` 保留兼容导出，`OutputLine` 共用 spans 绘制，所有外部文字经过 terminalText。
 - `viewport.ts` 统一读取窗口尺寸，所有布局接收 `columns = max(1, rawColumns - gutter)`、`rows = max(1, rawRows - 1)`；底部一行避免 Windows 控制台滚屏。`ui.gutter` 为 0–4，默认 2，`ROAST_GUTTER` 优先，rawColumns <30 时归零。根容器和浮层使用扣留白后的尺寸，输入与审批优先。
 - `resize.ts` 为各 Ink 实例监听任一维度的 resize，防抖 60ms；等待绘制完成后丢弃输出缓存、写清屏序列并 rerender 原树。Ink 7.1.1 的公开 `clear()` 会把旧输出重新同步进缓存，不能强制重绘，因此版本相关的私有实例映射与缓存适配集中在此处，并移除 Ink 同步绘制旧尺寸树的 resize 监听。尺寸 hook 继续更新，根不 remount；偏移在渲染时夹紧，草稿、焦点、页签、浮层与动画时钟保留。
 - `App.tsx` 中还保留了旧的 inline 模式（`<Static>` 加水位线），只在 `fullScreen` 为假时使用，目前生产代码不走这条路径，主要用于测试和嵌入。
@@ -324,6 +324,8 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 `store/store.ts` 把运行时的 UiEvent 缓冲 33 毫秒（约 30Hz）再批量提交：按 agent 分组，同一批中连续的文本和推理增量合并；turn 开始和结束、用户消息和提示会立即提交。组件用 `useSyncExternalStore` 订阅。
 
 `store/reducer.ts` 维护每个 agent 的视图：用 `splitStreaming` 把已经完整的 Markdown 块提前定稿，让流式尾部保持短小；同一批中连续 3 个以上成功的 read、grep、glob、ls、search_code 会被分组。
+
+思考：reducer 在第一个 reasoning-delta 记下 `reasoningStartedAt`，正文、工具或回合结束时定稿为 reasoning 条目，并带 `durationMs` / `endedAt`；重放时同一事件内开始和结束，用时为 0，不写这两个字段，所以恢复的思考不会停留。`thinking.ts` 提供展开状态（`UiMeta.thinking`：全局 expand 加上按 `agentId:itemId` 记录的例外，未设置时取 `ui.thinking`）和 `useThinkingLinger`：结束不到 1.5 秒的条目以尾部模式显示，到期时只为最早的一条设一个定时器重绘。流式思考只换行文本尾部，不每帧解析整段 Markdown；展开时才用 markdownRows 渲染全文。Chat 单击 thinkId 行切换，展开时进入阅读模式冻结视口；Deck 命中图把 thinkId 带进 output-row target，单击切换，窗格按增减行数修正自底部的偏移，全屏输出取消跟随。思考只影响显示投影，不进入日志、history 或请求。
 
 ### 输入
 

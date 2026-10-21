@@ -140,7 +140,7 @@ describe('real Ink Hive mouse control', () => {
       await f.send('\t');
       await f.send('2');
       await f.send('\x1b[<65;3;5M');
-      expect(f.tty.frame()).toContain('w4 [worker]');
+      expect(f.tty.frame()).toMatch(/w4 .*worker/);
       expect(f.store.getState().focus).toBe('main');
       const v = viewport(f.tty.columns, f.tty.rows),
         l = deckLayout(v.columns, v.rows);

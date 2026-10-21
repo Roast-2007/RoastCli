@@ -142,6 +142,8 @@ Queen 用 `plan_tasks` 定义可执行任务图，supervisor 按依赖派发，�
 | 连按两次 `x` | 取消选中成员及其子树 |
 | `d` | 查看选中成员改动 |
 | `Ctrl+O` | 查看选中成员最近工具的详情，再按一次或 Esc 关闭 |
+| `Ctrl+T` | 展开或折叠全部思考过程，见[思考过程](#思考过程) |
+| 单击思考行 | 展开或收起这一段思考 |
 | 双击输出窗格 | 全屏阅读；全屏中双击非工具行返回，双击工具行查看该工具 |
 | 双击计划 / 待办行 | 展开计划详情并定位；详情中双击成员看输出，双击其他行返回 |
 | `←→`、`[` / `]`（工具详情） | 切换上一个 / 下一个工具 |
@@ -443,6 +445,7 @@ Chat 是单 agent 对话工作面，用 `--chat`、`/chat` 或 `Ctrl+G` 进入�
 | `Shift+Tab` | 切换权限模式：default → acceptEdits → auto → plan → yolo |
 | `Ctrl+O` | 阅读时查看视口内最后一个工具，否则查看最近工具；再按一次或 Esc 返回 |
 | 双击工具行 | 查看该工具的参数、完整 diff 与结果 |
+| 单击思考行 / `Ctrl+T` | 展开或收起这一段思考 / 全部思考，见[思考过程](#思考过程) |
 | `←→`、`[` / `]`（工具详情） | 切换工具，切换后回到顶部 |
 | `↑↓` / `j k`、`PgUp/PgDn`、`g/G` / `Home/End`（工具详情） | 滚动详情；Esc / Ctrl+O 关闭 |
 | `Shift+↑↓`、`Ctrl+↑↓`、`PgUp` | 进入阅读模式 |
@@ -460,6 +463,15 @@ Chat 是单 agent 对话工作面，用 `--chat`、`/chat` 或 `Ctrl+G` 进入�
 工具详情标题显示 `i/N`、工具名称、状态和耗时。参数区保留 bash 的完整多行命令、文件工具路径，其他工具显示 JSON；有 diff 元数据时显示完整行号 diff，元数据本身截断时提示。结果区显示运行中的 live 文本或最终输出，失败用错误色。详情可用滚轮，页脚显示可见行范围；关闭后保留 Chat 阅读位置或 Deck 全屏状态。
 
 鼠标报告默认开启。按住 `Shift` 拖动可选择文字，或用 `/mouse off` 关闭鼠标报告后直接拖选；`/mouse on` 恢复。Chat 和 Deck 共用本会话的鼠标开关。
+
+### 思考过程
+
+模型输出思考内容时，对话里显示 `✻ 思考中 · N 字`，下面滚动显示最新的 6 行（Deck 小窗格 2 行）。思考结束后这段内容再停留约 1.5 秒，然后折叠成一行：`▸ 思考 · 用时 · 字数`，后面跟着开头的预览。
+
+- 单击折叠行展开全文，再次单击收起。Chat 中展开时视口停在原位，正文向下展开，按 `End` 或 `Esc` 回到底部继续跟随。
+- `Ctrl+T` 展开或折叠全部思考，Chat 和 Deck 共用这个状态。
+- `ui.thinking` 设为 `"expand"` 时默认展开全部思考；默认 `"collapse"`。
+- 恢复的会话没有思考用时，折叠行只显示字数。思考内容只用于显示，是否回传给模型见 `reasoningReplay`。
 
 ### 输入
 
@@ -904,13 +916,14 @@ roast mcp remove github
 | `swarm.maxSteps` | 子 agent 每 turn 的步骤上限，正整数，默认 150 |
 | `swarm.strategy` | 默认策略，默认 `"auto"` |
 | `swarm.n` | 默认并行数，默认 3，范围 2–8 |
-| `ui` | `theme`、`motion`、`ascii`、`shellTimeoutMs`、`markdown`、`home`、`notify`、`title`、`gutter`、`mouse`、`hints` |
+| `ui` | `theme`、`motion`、`ascii`、`shellTimeoutMs`、`markdown`、`home`、`notify`、`title`、`gutter`、`mouse`、`hints`、`thinking` |
 | `ui.home` | `"hive"`（默认）或 `"chat"` |
 | `ui.notify` | `"auto"`（默认）、`"bell"` 或 `"off"`，仅用户配置生效 |
 | `ui.title` | 是否设置窗口标题，默认 `true`，仅用户配置生效 |
 | `ui.gutter` | 右侧留白 0–4 列，默认 2；`ROAST_GUTTER` 优先，窄屏自动归零 |
 | `ui.mouse` | 鼠标报告默认 `true`，`/mouse` 可在会话中切换 |
 | `ui.hints` | `"full"`（默认）、`"compact"` 或 `"off"` |
+| `ui.thinking` | `"collapse"`（默认，思考结束后折叠成一行）或 `"expand"`（默认展开全文） |
 | `webSearch` | `driver`、`baseURL`、`apiKeyRef`、`timeoutMs` |
 | `memory` | 见[长期记忆](#长期记忆) |
 | `rag.embeddings` | 见[代码检索](#代码检索) |

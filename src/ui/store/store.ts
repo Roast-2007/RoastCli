@@ -10,6 +10,7 @@ import type { PermissionMode } from '../../tools/permissions/engine.js';
 import type { AgentInfo, Envelope } from '../../swarm/types.js';
 import type { DiffCacheEntry } from '../hive/diffs.js';
 import type { HivePartial } from '../../swarm/hive-journal.js';
+import type { ThinkingState } from '../thinking.js';
 
 /** 与具体 agent 无关的界面状态（控制器写入，inline 与 Mission Control 共用） */
 export type OverlayKind =
@@ -54,6 +55,8 @@ export interface UiMeta {
   theme?: string;
   mouse?: boolean;
   toast?: { text: string; tone: Tone } | null;
+  /** 思考过程的展开状态（未设置时取 ui.thinking 配置） */
+  thinking?: ThinkingState;
 }
 
 export interface UiStoreState {

@@ -37,7 +37,7 @@ describe('Hive guides, shared key bar and help', () => {
       expect(frame.includes('派出的成员会')).toBe(hints === 'full');
       expect(frame.includes('审批请求、成员消息')).toBe(hints === 'full');
       await f.send('\x1b[17~'); expect(f.tty.frame()).toMatch(/[>▸] 蜂群/);
-      await f.send('\t'); await f.send('2'); expect(f.tty.frame()).toContain('queen queen');
+      await f.send('\t'); await f.send('2'); expect(f.tty.frame()).toContain('· queen ');
       expect(f.tty.frame().includes('选中的成员还没有输出')).toBe(hints === 'full');
     } finally { await f.close(); }
   });

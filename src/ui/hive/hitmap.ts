@@ -13,7 +13,7 @@ export type Target =
   | { kind: 'todo-row'; agentId: string }
   | { kind: 'plan-detail'; taskId?: string; todoAgentId?: string }
   | { kind: 'plan-member'; agentId: string }
-  | { kind: 'output-row'; agentId: string; callId?: string }
+  | { kind: 'output-row'; agentId: string; callId?: string; thinkId?: number }
   | { kind: 'signal'; type: 'approval' | 'message' | 'board'; id: string }
   | { kind: 'hint'; action: string }
   | { kind: 'status-mode' }
@@ -89,6 +89,7 @@ export function deckRegions(layout: ReturnType<typeof deckLayout>, model: HitMod
               kind: 'output-row',
               agentId: model.zoom!.agentId,
               callId: 'callId' in row ? row.callId : undefined,
+              thinkId: 'thinkId' in row ? row.thinkId : undefined,
             },
       ),
     );
@@ -151,6 +152,7 @@ export function deckRegions(layout: ReturnType<typeof deckLayout>, model: HitMod
           kind: 'output-row',
           agentId: model.outputAgentId ?? 'main',
           callId: row.callId,
+          thinkId: row.thinkId,
         }),
       );
     }

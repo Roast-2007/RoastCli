@@ -35,7 +35,10 @@ describe('共享输出行与工具导航', () => {
     const text = (rows: typeof wide) => rows.map((row) => row.spans.map((part) => part.text).join('')).join('\n');
     expect(text(wide)).not.toMatch(/\*\*|# 标题/);
     expect(wide.some((row) => row.spans.some((span) => span.bold))).toBe(true);
-    expect(wide.filter((row) => row.callId).map((row) => row.callId)).toEqual(expect.arrayContaining(['edit', 'a', 'b', 'err', 'live']));
+    expect(wide.filter((row) => row.callId).map((row) => row.callId)).toEqual(expect.arrayContaining(['edit', 'a', 'err', 'live']));
+    // 同类只读工具合成一行，指向第一个调用
+    expect(wide.filter((row) => row.callId === 'a' || row.callId === 'b')).toHaveLength(1);
+    expect(text(wide)).toMatch(/read ×2 · 0\.0s a · b/);
     expect(text(compact)).toContain('+1 -1');
     expect(text(compact)).not.toContain('-old');
     expect(text(compact)).not.toContain('+new');

@@ -52,6 +52,7 @@ export const KEYS_HELP = [
   '  Alt+V / Ctrl+V 附加剪贴板图片 · 拖入图片文件也会成为附件',
   '  ? / F1 帮助 · Esc 中断（空闲时连按两次：回退菜单）· Ctrl+C 中断 / 退出',
   '  Shift+Tab 切换权限模式 · 双击工具 / Ctrl+O 工具详情 · ←→ 切换 · Esc/Ctrl+O 关闭 · Ctrl+G Deck / Chat',
+  '  思考过程结束后折叠成一行 · 单击展开 / 收起 · Ctrl+T 全部展开或折叠',
   '  鼠标滚轮翻阅聊天 · Shift+↑↓ / PgUp 阅读 · Home 顶部 · End / Enter / Esc 返回输入',
   '  前缀：/ 命令 · @ 文件 · ! shell · # 记忆',
 ].join('\n');

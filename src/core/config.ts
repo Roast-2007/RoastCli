@@ -152,6 +152,8 @@ export const ConfigSchema = z.object({
       gutter: z.number().int().min(0).max(4).default(2),
       mouse: z.boolean().default(true),
       hints: z.enum(['full', 'compact', 'off']).default('full'),
+      /** 思考过程：collapse（默认，结束后折叠成一行）/ expand（始终展开全文） */
+      thinking: z.enum(['collapse', 'expand']).optional(),
       /** 主题：aurora（默认）/ ember / daylight（浅色终端）/ mono；环境变量 ROAST_THEME 优先 */
       theme: z.string().optional(),
       motion: z.enum(['full', 'reduced']).optional(),

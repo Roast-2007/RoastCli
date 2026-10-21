@@ -23,7 +23,10 @@ export function paneLines(lines: Line[], width: number, height: number, singleLi
     (singleLine
       ? [truncateDisplay(terminalText(line.text).replace(/[\r\n\t]/g, ' '), metrics.width)]
       : wrapDisplay(terminalText(line.text), metrics.width)
-    ).map((text) => ({ ...line, text })),
+    ).map((text) =>
+      // 截断或换行后只有仍以后缀结尾的行保留弱化后缀
+      line.mutedSuffix && !text.endsWith(line.mutedSuffix) ? { ...line, text, mutedSuffix: undefined } : { ...line, text },
+    ),
   );
 }
 export function paneMaxOffset(lines: Line[], width: number, height: number, singleLine = false): number {
