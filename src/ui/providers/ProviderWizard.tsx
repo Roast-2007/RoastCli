@@ -394,6 +394,13 @@ function Wizard({ cwd, onExit }: ProviderWizardProps) {
   const width = columns - inset * 2;
   const errors = error ? wrapDisplay(terminalText(error), width).slice(0, Math.min(2, Math.max(1, rows - 7))) : [];
   const bodyHeight = Math.max(1, rows - heading - gap - footer - errors.length);
+  // Keep the effective model in view while the user inspects a wrapped URL
+  // or save path. Long model names must still be readable in full by scrolling.
+  const defaultLine =
+    step === 'review' && draft && !loaded.error
+      ? terminalText(`默认模型：${draft.makeDefault || !settings.default ? `${draft.name}:${draftModelIds(draft)[0]}` : settings.default}`)
+      : '';
+  const pinned = heading >= 2 && Boolean(defaultLine);
   const reviewText = draft
     ? [
         `${settings.providers[draft.name] ? '更新已有供应商' : '添加供应商'}：${draft.name}`,
@@ -402,7 +409,7 @@ function Wizard({ cwd, onExit }: ProviderWizardProps) {
         `模型：${draft.model}`,
         draft.auth === 'none' ? '认证：无密钥' : '凭据：本地保存 API Key（已遮罩）',
         `Reasoning effort：${draft.reasoningEffort ?? '自动（供应商默认）'}`,
-        `默认模型：${draft.makeDefault || !settings.default ? `${draft.name}:${draftModelIds(draft)[0]}` : settings.default}`,
+        ...(!pinned || displayWidth(defaultLine) > width ? [defaultLine] : []),
         `保存位置：${settings.file}`,
         '下一次启动生效。',
         ...warnings,
@@ -627,14 +634,18 @@ function Wizard({ cwd, onExit }: ProviderWizardProps) {
     if (action === 'models') openModels();
     if (action === 'field') moveField(1);
     if (action === 'prev') moveField(-1);
-    if (action === 'scroll') pageScroll.move(pageOffset === pageScroll.max ? 0 : pageOffset + bodyHeight - 1);
+    if (action === 'scroll') pageScroll.move(pageOffset === pageScroll.max ? 0 : pageOffset + Math.max(1, bodyHeight - 1));
   };
   const count = Math.min(3, Math.max(1, Math.floor(bodyHeight / 2)));
   const first = Math.max(0, Math.min(field, 3 - count));
-  const summary = form ? ` · ${field + 1}/${step === 'connection' ? 3 : 4}` : '';
+  const summary = form
+    ? ` · ${field + 1}/${step === 'connection' ? 3 : 4}`
+    : pageScroll.max
+      ? ` · PgDn ${pageOffset + 1}–${pageOffset + bodyHeight}/${pageLines.length}`
+      : '';
   return (
     <Box width={columns} flexDirection="column" height={rows} overflow="hidden" paddingX={inset}>
-      {heading >= 2 ? (
+      {heading >= 2 && (!pinned || heading >= 3) ? (
         <Text bold color={accent} wrap="truncate-end">
           ROAST · 供应商配置
         </Text>
@@ -645,7 +656,11 @@ function Wizard({ cwd, onExit }: ProviderWizardProps) {
           {width >= 36 ? <Text color={theme.muted}>{summary}</Text> : null}
         </Text>
       ) : null}
-      {heading >= 3 ? (
+      {pinned ? (
+        <Text bold color={accent} wrap="truncate-end">
+          {defaultLine}
+        </Text>
+      ) : heading >= 3 ? (
         <Text dimColor wrap="truncate-end">
           保存位置：{terminalText(settings.file)}
         </Text>

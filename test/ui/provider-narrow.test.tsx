@@ -77,7 +77,7 @@ describe('small provider wizard', () => {
   });
   it('keeps credentials, review pages, validation errors and saved navigation visible', async () => {
     const before = process.env['ROAST_HOME'];
-    process.env['ROAST_HOME'] = tempWorkspace().dir;
+    process.env['ROAST_HOME'] = tempWorkspace('roast-long-provider-configuration-directory-to-force-review-path-wrapping-').dir;
     try {
       const screen = render(<ProviderWizard cwd={tempWorkspace().dir} onExit={() => {}} />);
       const press = async (key: string) => {
@@ -101,11 +101,16 @@ describe('small provider wizard', () => {
       expect(screen.lastFrame()).toContain('设为默认');
       await press('\r');
       expect(screen.lastFrame()).toContain('确认并保存');
+      expect(screen.lastFrame()).toContain('默认模型：deepseek:deepseek-chat');
       expect(screen.lastFrame()).toContain('Enter 保存');
       await press('\u001b[6~');
       expect(screen.lastFrame()).toContain('Reasoning effort');
       await press('\u001b[6~');
       expect(screen.lastFrame()).toContain('默认模型');
+      await press('G');
+      expect(screen.lastFrame()).toContain('默认模型：deepseek:deepseek-chat');
+      expect(screen.lastFrame()).toContain('下一次启动生效');
+      expect(screen.lastFrame()!.replace(/\s+/g, '')).toContain('config.json');
       expect(screen.lastFrame()).not.toContain('test-secret');
       await press('\r');
       expect(screen.lastFrame()).toContain('保存成功');

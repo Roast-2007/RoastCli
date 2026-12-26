@@ -198,6 +198,8 @@ async function openSession(opts: CreateSessionOptions): Promise<Session> {
   }
 }
 
+let usedTui = false;
+
 async function runChat(opts: ChatOptions): Promise<void> {
   const maxSteps = parseMaxSteps(opts.maxSteps);
   const budget = parseBudget(opts.maxBudgetUsd, opts.prompt !== undefined);
@@ -214,6 +216,7 @@ async function runChat(opts: ChatOptions): Promise<void> {
   if (opts.prompt === undefined && !interactive)
     throw new RoastError('INVALID_REQUEST', '非 TTY 环境请提供 -p "目标"（蜂群使用 roast swarm --print "目标"）');
   if (interactive) {
+    usedTui = true;
     const { runTrustPrompt, runProviderWizard } = await import('../ui/screens.js');
     if (!(await ensureFolderTrust(process.cwd(), true, runTrustPrompt))) return;
     if (!configSources().some((source) => source.exists) && !(await runProviderWizard(process.cwd()))) return;
@@ -473,6 +476,7 @@ async function main(): Promise<void> {
     .action(async () => {
       if (!process.stdin.isTTY || !process.stdout.isTTY)
         throw new RoastError('INVALID_REQUEST', 'roast config 需要交互终端；脚本配置请使用 roast init 或编辑配置文件');
+      usedTui = true;
       const { runProviderWizard } = await import('../ui/screens.js');
       await runProviderWizard(process.cwd());
     });
@@ -586,6 +590,10 @@ async function main(): Promise<void> {
     .action((runId: string, opts: { raw?: boolean }) => runLogsShow(runId, opts.raw ?? false));
 
   await program.parseAsync(normalizeArgv(process.argv));
+  // A pending Windows console read can keep native teardown waiting for one
+  // more key even after Node's exit event. Wait for Ink, session shutdown and
+  // the event loop to finish before exiting. Never affect stdio MCP or pipes.
+  if (usedTui && process.platform === 'win32') process.once('beforeExit', (code) => process.exit(code));
 }
 
 main().catch((err: unknown) => {
