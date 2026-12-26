@@ -11,9 +11,14 @@ import type { AgentInfo, Envelope } from '../../swarm/types.js';
 import type { DiffCacheEntry } from '../hive/diffs.js';
 import type { HivePartial } from '../../swarm/hive-journal.js';
 import type { ThinkingState } from '../thinking.js';
+import type { RoastConfig } from '../../core/config.js';
 
 /** 与具体 agent 无关的界面状态（控制器写入，inline 与 Mission Control 共用） */
 export type OverlayKind =
+  | 'palette'
+  | 'find'
+  | 'link'
+  | 'ui'
   | 'help'
   | 'rewind'
   | 'context'
@@ -52,6 +57,7 @@ export interface UiMeta {
   strategyStep?: string;
   signals?: { text: string; tone: Tone }[];
   overlay: OverlayKind | null;
+  preview?: RoastConfig['ui'];
   theme?: string;
   mouse?: boolean;
   toast?: { text: string; tone: Tone } | null;

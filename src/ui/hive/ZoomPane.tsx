@@ -13,6 +13,7 @@ export function ZoomPane({
   height,
   width,
   padding,
+  hit,
 }: {
   title: string;
   rows: (OutputRow | Line)[];
@@ -21,6 +22,7 @@ export function ZoomPane({
   height: number;
   width: number;
   padding: number;
+  hit?: OutputRow;
 }) {
   const theme = useTheme();
   return (
@@ -31,7 +33,7 @@ export function ZoomPane({
       <Box height={count} paddingX={padding} flexDirection="column" overflow="hidden">
         {rows.slice(start, start + count).map((row, index) =>
           'spans' in row ? (
-            <OutputLine key={index} row={row} />
+            <OutputLine key={index} row={row} highlight={row === hit} />
           ) : (
             <Text
               key={index}

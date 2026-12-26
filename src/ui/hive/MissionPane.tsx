@@ -1,8 +1,10 @@
 import { displayWidth } from '../../core/text-width.js';
 import { EMPTY_GUIDES, MissionGuide } from './Guides.js';
 import { useTheme } from '../theme.js';
+import { motionColor, useEntrance } from '../motion.js';
+import { strategyLabel } from '../strategy.js';
 import { paneMetrics } from './Pane.js';
-import { missionTabs, tabMemberSuffix } from './tabs.js';
+import { missionTabs, tabMemberSuffix, TABS } from './tabs.js';
 import { Box, Text } from 'ink';
 import type { Session } from '../../agent/session.js';
 import type { UiStoreState } from '../store/store.js';
@@ -17,7 +19,7 @@ import { useMemo } from 'react';
 import { createOutputRows, type OutputRow } from '../output-rows.js';
 import { terminalText } from '../../core/terminal-text.js';
 import { agentLabel } from '../../swarm/types.js';
-export { TABS } from './tabs.js';
+export { TABS };
 export function missionLines(session: Session, ui: UiStoreState, tab: number, selected: string, ascii: boolean, width = 80): Line[] {
   const main = ui.agents.main!,
     mission = latestMission(main);
@@ -81,6 +83,7 @@ export function MissionPane({
     { ascii, hints } = useTerminal(),
     mission = latestMission(ui.agents.main!);
   const output = useMemo(createOutputRows, []);
+  const activeColor = motionColor(theme.accent2, theme.accent, useEntrance(tab));
   const metrics = paneMetrics(width, height);
   const raw = missionLines(session, ui, tab, selected, ascii, metrics.width);
   const empty =
@@ -100,15 +103,24 @@ export function MissionPane({
     metrics.width - 2,
     tab,
     member ? terminalText(member.id === 'main' ? 'queen' : `${agentLabel(member)} ${member.role}`) : undefined,
+    offset,
   );
-  const tabs = missionTabs(Math.max(0, metrics.width - 2 - displayWidth(suffix)), tab, signals, ascii);
+  const tabs = missionTabs(Math.max(0, metrics.width - 2 - displayWidth(suffix)), tab, signals, ascii, narrow);
   const tabWidth = tabs.length ? tabs.at(-1)!.x + tabs.at(-1)!.width : 0;
   const titleContent = (
     <>
       {tabs.map((item, index) => (
         <Text key={item.tab}>
-          {index ? <Text color={theme.muted}>{ascii ? '|' : '│'}</Text> : null}
-          <Text color={item.tab === tab ? theme.accent : theme.muted} inverse={item.tab === tab}>
+          {index ? (
+            <Text color={theme.muted} aria-hidden>
+              {item.separator}
+            </Text>
+          ) : null}
+          <Text
+            color={item.tab === tab ? activeColor : theme.muted}
+            inverse={item.tab === tab}
+            aria-label={`${TABS[item.tab]}${item.tab === tab ? '，当前页签' : ''}。`}
+          >
             {item.text}
           </Text>
         </Text>
@@ -121,7 +133,7 @@ export function MissionPane({
       ) : null}
     </>
   );
-  const title = missionTabs(Math.max(1, width - (height >= 4 && width >= 8 ? 4 : 0)), tab, signals)
+  const title = missionTabs(Math.max(1, width - (height >= 4 && width >= 8 ? 4 : 0)), tab, signals, ascii, narrow)
     .map((item) => item.text)
     .join('');
   const recent = ui.agents.main!.items.filter((item) => item.kind === 'mission').slice(-3);
@@ -142,7 +154,7 @@ export function MissionPane({
       !raw.length &&
       ((!mission && !raw.length) || (session.resumedFrom && !ui.agents.main!.running && !session.swarm.board.read('/mission/plan'))) ? (
         hints === 'full' && !mission ? (
-          <MissionGuide height={metrics.count} width={metrics.width} strategy={ui.meta.strategy ?? 'auto'} n={ui.meta.n ?? 3} />
+          <MissionGuide height={metrics.count} width={metrics.width} strategy={strategyLabel(session, ui.meta)} />
         ) : (
           <Box flexGrow={1} justifyContent="center" alignItems="center" flexDirection="column">
             <Text dimColor>{ascii ? 'HIVE' : '⬡ HIVE'}</Text>

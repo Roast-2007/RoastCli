@@ -1,9 +1,10 @@
 /**
- * 测试隔离：ROAST_HOME 指向临时目录，避免读取/写入真实的 ~/.roast（技能、记忆、信任列表、全局配置）。
- * 单个测试可以自行覆盖 process.env.ROAST_HOME。
+ * 各文件独占 ROAST_HOME，测试和子进程的临时文件在本次运行的根目录内统一回收。
  */
 import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { inject } from 'vitest';
 
-process.env['ROAST_HOME'] = mkdtempSync(path.join(tmpdir(), 'roast-test-home-'));
+const root = inject('roastTestRoot');
+for (const name of process.platform === 'win32' ? ['TMP', 'TEMP'] : ['TMPDIR']) process.env[name] = root;
+process.env['ROAST_HOME'] = mkdtempSync(path.join(root, 'roast-test-home-'));

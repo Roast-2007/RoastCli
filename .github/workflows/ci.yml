@@ -34,6 +34,8 @@ jobs:
           path: coverage/
       - run: pnpm build
       - run: pnpm check:package
+      - name: Exercise Hive Link, Relay and Arena without model calls
+        run: node scripts/smoke-link.mjs
       - name: Smoke test global installation
         shell: bash
         run: |

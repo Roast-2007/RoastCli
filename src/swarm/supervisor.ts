@@ -54,6 +54,7 @@ export interface SupervisorDeps {
   createServices(agentId: string): ToolServices;
   modelFor(role: AgentRole, override?: string, effort?: ReasoningEffort | null): ModelRef;
   roleModels?: Partial<Record<AgentRole, string>>;
+  roleEffort?(role: AgentRole): ReasoningEffort | null | undefined;
   maxAgents?: number;
   maxDepth?: number;
   maxSteps?: number;
@@ -370,11 +371,14 @@ export class Supervisor {
     if (userRoute && opts.model && opts.model !== userRoute) throw new Error(`${profile?.name ?? role} 已由用户指定为 ${userRoute}`);
     if (profile?.reasoningEffort !== undefined && opts.reasoningEffort !== undefined && opts.reasoningEffort !== profile.reasoningEffort)
       throw new Error(`${profile.name} 已由用户指定 reasoning effort 为 ${profile.reasoningEffort}`);
+    // A profile can pin its own effort. Otherwise "inherit" takes the main
+    // effort, and a user-set role effort (including null = auto) wins.
+    const keepEffort = userRoute === 'inherit' || (!profile?.model && this.deps.roleEffort?.(role) !== undefined);
     const modelRef = {
       ...this.deps.modelFor(
         role,
         profile?.model ?? (userRoute ? undefined : (opts.model ?? this.roleModels.get(role))),
-        profile?.reasoningEffort ?? opts.reasoningEffort,
+        profile?.reasoningEffort ?? (keepEffort ? undefined : opts.reasoningEffort),
       ),
     };
     return { role, profile, modelRef };

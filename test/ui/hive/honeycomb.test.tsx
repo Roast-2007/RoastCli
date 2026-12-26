@@ -55,7 +55,7 @@ const SAMPLES = {
     "/  \\__/  \\__/  \\__/"
   ]
 };
-// The ignition tests wait for the real 1300ms animation; coverage and concurrent
+// The ignition tests render the full animation; coverage and concurrent
 // workers on hosted runners can push that past the default 5s.
 describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
   it('reproduces every source sample character and has no conflicting shared edges', () => {
@@ -139,7 +139,7 @@ describe('full-window ASCII honeycomb', { timeout: 20_000 }, () => {
       screen.rerender(<Ignition session={session} height={19} columns={58} onDone={done} onExit={() => {}} />);
       await vi.advanceTimersByTimeAsync(IGNITION_MS - 501); expect(done).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1); expect(done).toHaveBeenCalledOnce();
-      expect(IGNITION_MS).toBe(1300);
+      expect(IGNITION_MS).toBe(840);
       // The resized geometry is painted in full; the settled frame is what the terminal shows.
       const shown = screenOf(screen.frames, 58, 19);
       expect(shown.join('\n')).toContain('H   I   V   E');

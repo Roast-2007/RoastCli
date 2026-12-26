@@ -48,7 +48,7 @@
     "strategy": "auto",
     "n": 3,
     "maxSteps": 150,
-    "models": { "worker": "deepseek:deepseek-chat", "scout": "inherit" },
+    "models": { "worker": "deepseek:deepseek-chat", "scout": "inherit", "critic": "auto" },
     "efforts": { "worker": null }
   }
 }

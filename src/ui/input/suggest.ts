@@ -4,6 +4,7 @@
  * - 光标前的词以 @ 开头：文件候选，Tab 替换为 "@path "
  */
 import { editorReducer, textOf, type EditorState } from './editor.js';
+import { searchMenu } from './menu-search.js';
 
 export interface CommandInfo {
   name: string;
@@ -14,6 +15,7 @@ export interface CommandInfo {
 export interface Suggestion {
   label: string;
   detail?: string;
+  completeOnly?: boolean;
   apply(state: EditorState): EditorState;
 }
 
@@ -29,12 +31,13 @@ export function suggestions(state: EditorState, deps: SuggestDeps): Suggestion[]
   const text = textOf(state);
   if (state.lines.length === 1 && /^\/\S*$/.test(text)) {
     const q = text.slice(1).toLowerCase();
-    return deps.commands
-      .filter((c) => c.name.startsWith(q))
+    return searchMenu(deps.commands, q, (c) => [c.name, c.description], true)
       .slice(0, MAX)
       .map((c) => ({
         label: `/${c.name}${c.args ? ` ${c.args}` : ''}`,
         detail: c.description,
+        // Loose and translated matches must be completed visibly before execution.
+        completeOnly: !c.name.toLowerCase().startsWith(q),
         apply: (s) => editorReducer(s, { type: 'set', text: `/${c.name} ` }),
       }));
   }

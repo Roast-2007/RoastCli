@@ -16,7 +16,7 @@ import { useTheme } from '../theme.js';
 import { useTerminal, useGlyphs } from '../terminal.js';
 import { editorViewport } from '../layout.js';
 import { displayWidth, graphemes, nextBoundary, previousBoundary, truncateDisplay } from '../../core/text-width.js';
-import { isMouseInput } from '../mouse.js';
+import { createDoubleClick, isMouseInput, parseMouse } from '../mouse.js';
 import { isTerminalReply } from '../terminal-replies.js';
 
 export interface InputActions {
@@ -65,7 +65,7 @@ export function InputBox({
   attachments,
 }: Props) {
   const theme = useTheme();
-  const { ascii } = useTerminal();
+  const { ascii, mouse } = useTerminal();
   const glyph = useGlyphs();
   const { columns } = useViewport();
   const [state, renderAction] = useReducer(
@@ -118,6 +118,10 @@ export function InputBox({
 
   // 真实终端光标跟随插入点（输入法候选框定位）；useBoxMetrics 让布局变化时重新计算
   const boxRef = useRef<DOMElement>(null);
+  const suggestionsBox = useRef<DOMElement>(null),
+    doubleClick = useRef(createDoubleClick());
+  const firstHint = Math.max(0, chosen - hintCount + 1);
+  const visibleHints = hints.slice(firstHint, firstHint + hintCount);
   useBoxMetrics(boxRef);
   const { setCursorPosition } = useCursor();
   const origin = active ? absoluteOrigin(boxRef.current) : null;
@@ -151,6 +155,10 @@ export function InputBox({
     const raw = textOf(state);
     if (!raw.trim()) return;
     if (/^\/\S*$/.test(raw) && hints[chosen] && !deps.commands.some((command) => `/${command.name}` === raw)) {
+      if (hints[chosen].completeOnly) {
+        setSelected(0);
+        return dispatch({ type: 'replace', state: hints[chosen].apply(state) });
+      }
       const completed = expand(hints[chosen].apply(state)).trim();
       onSubmit(completed, completed, attachedImages(state, completed));
       setSelected(0);
@@ -218,8 +226,33 @@ export function InputBox({
   );
   useInput(
     (input, key) => {
-      if (key.eventType === 'release' || isMouseInput(input) || isTerminalReply(input)) return;
+      if (key.eventType === 'release' || isTerminalReply(input)) return;
       if (acceptInput?.(input) === false) return;
+      if (isMouseInput(input)) {
+        const at = absoluteOrigin(suggestionsBox.current);
+        if (mouse === false || !at || !hintCount) return;
+        for (const event of parseMouse(input)) {
+          const row = event.y - at.y;
+          if (
+            event.kind !== 'press' ||
+            event.button !== 'left' ||
+            event.shift ||
+            row < 0 ||
+            row >= hintCount ||
+            event.x < at.x ||
+            event.x >= at.x + columns
+          )
+            continue;
+          const hint = visibleHints[row];
+          if (!hint) continue;
+          setSelected(firstHint + row);
+          if (doubleClick.current(hint.label)) {
+            setSelected(0);
+            return dispatch({ type: 'replace', state: hint.apply(editorRef.current) });
+          }
+        }
+        return;
+      }
       if (attachments && (key.ctrl || key.meta) && input === 'v') {
         readImages(async () => {
           const result = await attachments.readClipboard();
@@ -331,15 +364,17 @@ export function InputBox({
         </Text>
       ) : null}
       {hintCount > 0 ? (
-        <Box flexDirection="column" paddingLeft={2}>
-          {hints.slice(Math.max(0, chosen - hintCount + 1), Math.max(0, chosen - hintCount + 1) + hintCount).map((h) => (
+        <Box ref={suggestionsBox} flexDirection="column" paddingLeft={2}>
+          {visibleHints.map((h) => (
             <Text key={h.label} wrap="truncate-end">
               <Text color={h === hints[chosen] ? theme.accent : undefined}>
                 {h === hints[chosen] ? `${glyph.pointer} ` : '  '}
                 {h.label}
               </Text>
               {h.detail ? <Text dimColor> {h.detail}</Text> : null}
-              {h === hints[chosen] ? <Text dimColor> (Tab / Enter)</Text> : null}
+              {h === hints[chosen] ? (
+                <Text dimColor>{h.completeOnly || h.label.startsWith('@') ? ' (Tab 补全)' : ' (Tab / Enter)'}</Text>
+              ) : null}
             </Text>
           ))}
         </Box>

@@ -278,15 +278,22 @@ describe('Hive 恢复与回退', () => {
   });
   it('keeps interrupted streamed text only in the display, live and after resume', async () => {
     const ws = tempWorkspace(),
-      provider = new ScriptedProvider([textScript('第一段\n\n尚未提交的尾巴')], { chunkDelayMs: 40 });
+      provider = new ScriptedProvider([textScript('第一段\n\n尚未提交的尾巴')]);
     const providers = new ProviderRegistry();
-    providers.register('p', provider);
+    providers.register('p', {
+      driver: provider.driver,
+      async *stream(options) {
+        for await (const chunk of provider.stream(options)) {
+          yield chunk;
+          // 消费者读完正文、请求下一块时中断，避免在机器繁忙时抢在正文之前。
+          if (chunk.type === 'text-delta') ui.interrupt();
+        }
+      },
+    });
     const first = await createSession({ cwd: ws.dir, config, providers }),
       store = createUiStore(),
       ui = createUiController(first, store, { exit() {} });
     ui.submit(mission('中断'), '中断');
-    await new Promise((resolve) => setTimeout(resolve, 95));
-    ui.interrupt();
     await ui.whenIdle();
     store.flush();
     const live = textOf(store);

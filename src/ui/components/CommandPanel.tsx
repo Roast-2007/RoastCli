@@ -3,14 +3,14 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Session } from '../../agent/session.js';
 import { saveConfigPatch } from '../../cli/provider-settings.js';
-import { missionInput } from '../../swarm/strategies.js';
+import { DEFAULT_N, DEFAULT_STRATEGY, missionInput, strategyUsesN, type HiveStrategy } from '../../swarm/strategies.js';
 import { MODE_CYCLE, type PermissionMode } from '../../tools/permissions/engine.js';
 import { renderTodos } from '../../tools/interact/index.js';
 import type { UiController } from '../controller.js';
 import type { OverlayKind, UiStore } from '../store/store.js';
 import { skillPrompt } from '../commands.js';
 import { initTarget } from '../init-prompt.js';
-import { agentLabel } from '../../swarm/types.js';
+import { AgentPicker, canSteer } from '../hive/AgentMenu.js';
 import { formatCost } from '../status-info.js';
 import { formatUsageBreakdown } from '../../core/usage-cost.js';
 import { DEFAULT_THEME, THEMES } from '../theme.js';
@@ -20,25 +20,76 @@ import { MessagePanel, PromptPanel } from './MessagePanel.js';
 import { StrategyPanel } from './StrategyPanel.js';
 import { sessionStrategies } from '../strategy.js';
 
-export function CommandPanel({
-  kind,
-  session,
-  store,
-  controller,
-  height,
-}: {
-  kind: OverlayKind;
+interface PanelProps {
   session: Session;
   store: UiStore;
   controller: UiController;
   height: number;
-}) {
+}
+
+function HiveSettings({ session, store, controller, height, templates }: PanelProps & { templates: Map<string, HiveStrategy> }) {
+  const [page, setPage] = useState('');
+  const [highlight, setHighlight] = useState<string>();
+  const { swarm, strategy, n } = store.getState().meta;
+  const name = strategy ?? session.config.swarm.strategy ?? DEFAULT_STRATEGY;
+  const template = templates.get(name);
+  const current = template && strategyUsesN(template) ? `${name} · 并行 ${n ?? template.n ?? DEFAULT_N}` : name;
+  const back = () => setPage('');
+  const close = () => store.setMeta({ overlay: null });
+  if (page === 'strategy') return <StrategyPanel store={store} strategies={templates} height={height} onClose={back} />;
+  if (page === 'models' || page === 'queen')
+    return <ModelPanel session={session} store={store} height={height} hive={page === 'models'} onClose={back} />;
+  if (page === 'agents' || page === 'steer')
+    return <AgentPicker agents={swarm} height={height} controller={controller} quick={page === 'steer'} onClose={back} />;
+  if (page === 'mission')
+    return (
+      <PromptPanel
+        title={`发起任务 · ${current}`}
+        label="任务目标"
+        height={height}
+        onClose={back}
+        onSubmit={(text) => {
+          if (controller.isRunning()) throw new Error('当前任务仍在执行，请先返回并发送指示');
+          const mission = missionInput(templates, text, name, n);
+          controller.submit(mission, `/hive ${name} ${mission.n} ${text}`);
+          close();
+        }}
+      />
+    );
+  const active = swarm.filter((agent) => agent.parentId && canSteer(agent)).length;
+  const fixed = Object.keys(session.config.swarm.models ?? {}).filter((role) => role !== 'queen').length;
+  return (
+    <SelectPanel
+      title="Hive · 蜂群设置"
+      height={height}
+      initialId={highlight}
+      searchable
+      entries={[
+        { id: 'strategy', label: `策略与并行数 · ${current}`, detail: '选择协作模板，应用到本会话的后续任务 · /strategy' },
+        {
+          id: 'models',
+          label: `角色模型 · ${fixed ? `已固定 ${fixed} 个角色` : 'Queen 自动选择'}`,
+          detail: '设置模型和推理强度，或跟随主会话 · /hive models',
+        },
+        { id: 'agents', label: `成员与报告 · ${active} 个子任务进行中`, detail: '查看任务与报告，暂停、继续或取消 · /agents' },
+        { id: 'steer', label: '发送指示', detail: '选择 Queen 或活跃成员，直接发送消息' },
+        { id: 'queen', label: `主会话模型 · ${session.providerName}:${session.model}`, detail: '更改 Queen 的模型和推理强度 · /model' },
+        ...(!controller.isRunning() ? [{ id: 'mission', label: '发起任务', detail: `使用 ${current} 策略 · /hive <目标>` }] : []),
+      ]}
+      onClose={close}
+      onSelect={({ id }) => {
+        setHighlight(id);
+        setPage(id);
+      }}
+    />
+  );
+}
+
+export function CommandPanel({ kind, session, store, controller, height }: PanelProps & { kind: OverlayKind }) {
   const [selected, setSelected] = useState<SelectEntry | null>(null);
   const [body, setBody] = useState<string | null>(null);
   const [prompt, setPrompt] = useState(false);
   const [memory, setMemory] = useState('读取记忆…');
-  const [agent, setAgent] = useState<string | null>(null);
-  const [confirmCancel, setConfirmCancel] = useState(false);
   const close = () => store.setMeta({ overlay: null });
   const cwd = session.log.header.cwd;
   const templates = useMemo(
@@ -60,7 +111,7 @@ export function CommandPanel({
     };
   }, [kind, session]);
   if (kind === 'model' || kind === 'hive-models')
-    return <ModelPanel session={session} store={store} height={height} hive={kind === 'hive-models'} />;
+    return <ModelPanel key={kind} session={session} store={store} height={height} hive={kind === 'hive-models'} />;
   if (body !== null) return <MessagePanel title={selected?.label ?? kind} text={body} height={height} onClose={() => setBody(null)} />;
   if (kind === 'theme')
     return (
@@ -134,117 +185,37 @@ export function CommandPanel({
       />
     );
   if (kind === 'strategy') return <StrategyPanel store={store} strategies={templates} height={height} />;
-  if (kind === 'swarm' || kind === 'skills') {
+  if (kind === 'swarm')
+    return <HiveSettings session={session} store={store} controller={controller} height={height} templates={templates} />;
+  if (kind === 'agents')
+    return <AgentPicker agents={store.getState().meta.swarm} controller={controller} height={height} onClose={close} />;
+  if (kind === 'skills') {
     if (selected && prompt)
       return (
         <PromptPanel
           title={selected.label}
-          label={kind === 'swarm' ? '任务目标' : '技能参数（可留空）'}
-          optional={kind === 'skills'}
+          label="技能参数（可留空）"
+          optional
           height={height}
           onClose={() => setPrompt(false)}
           onSubmit={(text) => {
-            const result =
-              kind === 'swarm' ? missionInput(templates, text, selected.id, store.getState().meta.n ?? 3) : skillPrompt(selected.id, text);
             close();
-            controller.submit(result, kind === 'swarm' ? `/swarm ${selected.id} ${text}` : `/${selected.id} ${text}`);
+            controller.submit(skillPrompt(selected.id, text), `/${selected.id} ${text}`);
           }}
         />
       );
-    const entries =
-      kind === 'swarm'
-        ? [
-            { id: 'models', label: '配置各角色模型与 effort' },
-            ...[...templates.values()].map((template) => ({ id: template.name, label: `${template.name} · ${template.description}` })),
-          ]
-        : session.skills.list().map((skill) => ({ id: skill.name, label: `${skill.name} · ${skill.description}` }));
     return (
       <SelectPanel
-        key={prompt ? 'prompt-back' : kind}
-        title={kind === 'swarm' ? 'Hive · 策略与模型' : '技能 · 选择并运行'}
+        title="技能 · 选择并运行"
         height={height}
-        entries={entries}
+        entries={session.skills.list().map((skill) => ({ id: skill.name, label: `${skill.name} · ${skill.description}` }))}
         searchable
+        initialId={selected?.id}
         onClose={close}
         onSelect={(entry) => {
-          if (kind === 'swarm' && entry.id === 'models') return store.setMeta({ overlay: 'hive-models' });
           setSelected(entry);
           setPrompt(true);
         }}
-      />
-    );
-  }
-  if (kind === 'agents') {
-    if (confirmCancel && agent)
-      return (
-        <SelectPanel
-          key="cancel"
-          title={`确认取消 ${agent} 子树？`}
-          height={height}
-          entries={[
-            { id: 'back', label: '返回' },
-            { id: 'confirm', label: '确认取消' },
-          ]}
-          onClose={() => setConfirmCancel(false)}
-          onSelect={(entry) => {
-            if (entry.id === 'confirm') controller.cancelAgent(agent);
-            setConfirmCancel(false);
-          }}
-        />
-      );
-    if (agent && prompt)
-      return (
-        <PromptPanel
-          title={`发送指示 · ${agent}`}
-          label="指示内容"
-          height={height}
-          onClose={() => setPrompt(false)}
-          onSubmit={(text) => {
-            store.addNotice('main', controller.steerAgent(agent, text));
-            setPrompt(false);
-          }}
-        />
-      );
-    if (agent)
-      return (
-        <SelectPanel
-          key={`agent:${agent}`}
-          title={`管理 · ${agent}`}
-          height={height}
-          onClose={() => setAgent(null)}
-          entries={[
-            { id: 'detail', label: '查看完整任务与报告' },
-            { id: 'steer', label: '发送指示' },
-            { id: 'pause', label: '暂停 / 恢复' },
-            { id: 'cancel', label: '取消子树（需确认）' },
-          ]}
-          onSelect={(entry) => {
-            if (entry.id === 'steer') return setPrompt(true);
-            if (entry.id === 'pause') {
-              store.addNotice('main', controller.togglePause(agent));
-              return;
-            }
-            if (entry.id === 'cancel') return setConfirmCancel(true);
-            const info = store.getState().meta.swarm.find((info) => info.id === agent);
-            setSelected(entry);
-            setBody(info ? `${info.model} · ${info.state}\n\n${info.brief}\n\n${info.report?.summary ?? '尚无报告'}` : '成员已结束');
-          }}
-        />
-      );
-    return (
-      <SelectPanel
-        key="agents"
-        searchable
-        title="Hive · 成员"
-        height={height}
-        entries={store
-          .getState()
-          .meta.swarm.map((info) => ({
-            id: info.id,
-            label: `${agentLabel(info)} [${info.role}] ${info.state} · ${info.model} · ${info.brief}`,
-          }))}
-        onClose={close}
-        onSelect={(entry) => setAgent(entry.id)}
       />
     );
   }

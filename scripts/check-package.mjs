@@ -11,7 +11,10 @@ const output =
     : execFileSync('npm', npmArgs, { encoding: 'utf8' });
 const [pack] = JSON.parse(output);
 const paths = pack.files.map((file) => file.path);
-const allowed = /^(dist\/|docs\/USAGE\.md$|README\.md$|LICENSE$|package\.json$)/;
+const allowed = /^(dist\/|docs\/(?:USAGE|LINK-ARENA|LINK-DRIVERS|LINK-RELAY)\.md$|README\.md$|LICENSE$|package\.json$)/;
+for (const guide of ['USAGE', 'LINK-ARENA', 'LINK-DRIVERS', 'LINK-RELAY']) {
+  assert.ok(paths.includes(`docs/${guide}.md`), `Missing packaged guide: ${guide}`);
+}
 assert.ok(paths.includes('dist/cli.js'), 'Missing compiled CLI');
 assert.ok(paths.includes('dist/diagnostics-worker.js'), 'Missing diagnostics worker');
 assert.ok(JSON.parse(readFileSync('package.json', 'utf8')).dependencies.typescript, 'Missing runtime TypeScript dependency');

@@ -1,6 +1,6 @@
 {
   "name": "roastcli",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A terminal coding agent with multiple providers, context recall and collaborative agents",
   "license": "MIT",
   "author": "Roast-2007",
@@ -12,7 +12,7 @@
   "bugs": {
     "url": "https://github.com/Roast-2007/RoastCli/issues"
   },
-  "files": ["dist", "docs/USAGE.md", "LICENSE"],
+  "files": ["dist", "docs/USAGE.md", "docs/LINK-ARENA.md", "docs/LINK-DRIVERS.md", "docs/LINK-RELAY.md", "LICENSE"],
   "keywords": ["cli", "coding-agent", "tui", "ai", "mcp"],
   "type": "module",
   "bin": {

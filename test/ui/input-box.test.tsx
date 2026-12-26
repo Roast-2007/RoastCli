@@ -9,6 +9,22 @@ const tick = () => new Promise((r) => setTimeout(r, 30));
 const deps = { commands: [{ name: 'context', description: '上下文占用' }], files: () => [] };
 
 describe('InputBox', () => {
+  it('requires visible completion before running a translated command match', async () => {
+    const submit = vi.fn();
+    const screen = render(<InputBox active initialHistory={[]} placeholder="" deps={deps} onSubmit={submit} />);
+    try {
+      await tick();
+      screen.stdin.write('/上下文');
+      screen.stdin.write('\r');
+      await tick();
+      expect(submit).not.toHaveBeenCalled();
+      expect(screen.lastFrame()).toContain('/context');
+      screen.stdin.write('\r');
+      expect(submit).toHaveBeenCalledWith('/context', '/context ', []);
+    } finally {
+      screen.unmount();
+    }
+  });
   it.each([
     ['plain bracket', ']', ']a中b'],
     ['legacy Alt+]', '\x1b]', ']a中b'],

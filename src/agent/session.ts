@@ -47,8 +47,10 @@ import type { InteractionBroker } from '../core/interaction.js';
 import type { PermissionEngine, PermissionMode } from '../tools/permissions/engine.js';
 import type { RestoredMember } from '../session/hive-restore.js';
 import type { HiveState } from '../swarm/hive-journal.js';
+import type { LinkClient } from '../link/client.js';
 
 export interface Session {
+  link?: LinkClient;
   profiles?: Map<string, import('../swarm/profiles.js').AgentProfile>;
   loop: AgentRuntime;
   log: RunLogWriter;
@@ -63,6 +65,7 @@ export interface Session {
   switchModel(model: string, effort?: ReasoningEffort | null): void;
   listModels(opts?: { refresh?: boolean; signal?: AbortSignal }): Promise<ModelCatalog>;
   setSwarmModel(role: AgentRole, model: string, effort?: ReasoningEffort | null): void;
+  clearSwarmModel(role: AgentRole): void;
   configureSwarmModels?(models: Partial<Record<AgentRole, string>>): void;
   /** 主会话费用估算；任一已用模型缺少定价时返回 null。 */
   cost(): number | null;
@@ -107,6 +110,8 @@ export interface Session {
 }
 
 export interface CreateSessionOptions {
+  /** Owned by the CLI, shared across in-process /resume. */
+  link?: LinkClient;
   maxSteps?: number;
   allowedTools?: string[];
   disallowedTools?: string[];
@@ -198,8 +203,12 @@ export async function createSession(opts: CreateSessionOptions = {}): Promise<Se
   });
   const tools = createDefaultToolRegistry();
   const mcp = await setupMcp(cwd, tools, opts.mcpTransport);
-  tools.hide(opts.disallowedTools ?? []);
   try {
+    if (opts.link) {
+      const { linkTools } = await import('../link/tools.js');
+      for (const tool of linkTools(opts.link)) tools.register(tool);
+    }
+    tools.hide(opts.disallowedTools ?? []);
     return await assembleSession({
       cwd,
       config,

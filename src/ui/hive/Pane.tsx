@@ -93,7 +93,7 @@ export function Pane({
     >
       <Text color={focused ? theme.accent : theme.muted} bold wrap="truncate-end">
         {focused ? (ascii ? '> ' : '▸ ') : '  '}
-        {view.offset ? `↑ 已上翻 ${view.offset} 行 · ` : ''}
+        {view.offset && !titleContent ? `${ascii ? '^' : '↑'} 已上翻 ${view.offset} 行 · ` : ''}
         {titleContent ?? terminalText(title)}
       </Text>
       {pinnedRows.map((line, index) => (

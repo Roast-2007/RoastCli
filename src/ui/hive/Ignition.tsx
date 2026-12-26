@@ -19,7 +19,7 @@ const RESIZE_SETTLE_MS = 300;
 /** Closes the handoff update if no workspace frame follows (Ink normally closes it at once). */
 const HANDOFF_ESU_MS = 120;
 const HIDE_CURSOR = '\x1b[?25l';
-export function Ignition({ session, height, columns, onDone, onExit }: { session: Session; height: number; columns: number; onDone(text?: string): void; onExit(): void }) {
+export function Ignition({ session, height, columns, onDone, onExit, onShortcut }: { session: Session; height: number; columns: number; onDone(text?: string): void; onExit(): void; onShortcut?(kind:'palette'|'help'):void }) {
   const theme = useTheme(), { stdout } = useStdout(), finished = useRef(false), exiting = useRef(false);
   const callback = useRef(onDone); callback.current = onDone;
   const done = (text?: string) => { if (!finished.current || text) { finished.current = true; callback.current(text); } };
@@ -77,6 +77,10 @@ export function Ignition({ session, height, columns, onDone, onExit }: { session
     if (key.ctrl && input === 'c') {
       exiting.current = true;
       return onExit();
+    }
+    if(onShortcut && ((key.ctrl && input==='p') || ['OP','[11~','[57364u'].includes(input))){
+      done();
+      return onShortcut(key.ctrl?'palette':'help');
     }
     done(input && !key.ctrl && !key.meta && !key.return && !key.escape && !key.tab && !key.upArrow && !key.downArrow && !key.leftArrow && !key.rightArrow ? input : undefined);
   });

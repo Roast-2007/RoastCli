@@ -12,6 +12,13 @@ const files = ['src/ui/App.tsx', 'src/agent/runtime.ts', 'README.md'];
 const deps = { commands, files: (q: string) => rankFiles(q, files) };
 
 describe('suggestions', () => {
+  it('中文说明和缩写可匹配，精确命令排在说明命中之前', () => {
+    const match = (text: string) => suggestions(editorReducer(createEditor(), { type: 'insert', text }), deps);
+    expect(match('/上下文').map((h) => h.label)).toEqual(['/context', '/compact [焦点]']);
+    expect(match('/压缩')[0]).toMatchObject({ label: '/compact [焦点]', completeOnly: true });
+    expect(match('/cxt')[0]).toMatchObject({ label: '/context', completeOnly: true });
+    expect(match('/context')[0]).toMatchObject({ label: '/context', completeOnly: false });
+  });
   it('斜杠命令前缀匹配，应用后补全并加空格', () => {
     const s = editorReducer(createEditor(), { type: 'insert', text: '/co' });
     const list = suggestions(s, deps);

@@ -119,6 +119,7 @@ export function setupSwarm(input: SwarmSetupInput): SwarmSetup {
     cwd: input.cwd,
     modelFor,
     roleModels: swarm.models,
+    roleEffort: (role) => swarm.efforts?.[role],
     maxAgents: swarm.maxAgents,
     maxDepth: swarm.maxDepth,
     maxSteps: swarm.maxSteps,

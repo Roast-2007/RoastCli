@@ -41,6 +41,10 @@ import { runPricing } from '../cli/pricing.js';
 import { renderTranscriptMarkdown, writeTranscript } from '../session/export-markdown.js';
 import { describeProfiles, loadProfiles } from '../swarm/profiles.js';
 import { displaySource } from '../session/hive-restore.js';
+import { LinkClient } from '../link/client.js';
+import { LinkJournal } from '../link/journal.js';
+import { registerLink } from '../link/cli.js';
+import { registerArena } from '../link/arena.js';
 
 /**
  * 把 `roast -p ...` / `roast` 归一化为 `roast chat -p ...` / `roast chat`，
@@ -57,6 +61,8 @@ function normalizeArgv(argv: string[]): string[] {
     first === 'trust' ||
     first === 'swarm' ||
     first === 'hive' ||
+    first === 'link' ||
+    first === 'arena' ||
     first === 'mcp' ||
     first === 'doctor' ||
     first === 'init' ||
@@ -75,6 +81,8 @@ function normalizeArgv(argv: string[]): string[] {
 }
 
 interface ChatOptions {
+  link?: string;
+  room?: string;
   maxSteps?: string;
   maxBudgetUsd?: string;
   allowedTools?: string[];
@@ -94,6 +102,8 @@ interface ChatOptions {
 }
 
 interface SwarmOptions {
+  link?: string;
+  room?: string;
   listAgents?: boolean;
   maxSteps?: string;
   maxBudgetUsd?: string;
@@ -210,7 +220,12 @@ async function runChat(opts: ChatOptions): Promise<void> {
   }
   const initialPrompt = typeof opts.initialPrompt === 'function' ? opts.initialPrompt() : opts.initialPrompt;
   const resumeLogPath = resolveResumeLog(opts);
+  const link = opts.link
+    ? LinkClient.join(new LinkJournal(process.cwd(), opts.room ?? 'default'), opts.link, 'roast', ['hive', 'chat'])
+    : undefined;
+  if (link) process.once('exit', () => link.close());
   const session = await openSession({
+    link,
     maxSteps,
     allowedTools,
     disallowedTools,
@@ -244,6 +259,7 @@ async function runChat(opts: ChatOptions): Promise<void> {
     ...(initialPrompt ? { initialPrompt } : {}),
     ...(opts.hive ? { home: 'hive' } : opts.chat || opts.solo ? { home: 'chat' } : {}),
   });
+  link?.close();
 }
 
 function runLogsList(): void {
@@ -319,9 +335,14 @@ async function main(): Promise<void> {
     .version(VERSION)
     .option('-m, --model <provider:model>', '覆盖 config.default 的模型引用');
 
+  registerLink(program);
+  registerArena(program);
+
   program
     .command('chat', { isDefault: true })
     .description('启动交互式 REPL（默认命令）')
+    .option('--link <name>', '作为具名成员加入本地 Hive Link')
+    .option('--room <room>', 'Hive Link 房间（默认 default）')
     .option('-p, --prompt [prompt]', '管道模式：直接输出结果，可读取 stdin')
     .option('--max-steps <n>', '主会话步骤上限（1–1000）')
     .option('--max-budget-usd <amount>', '管道模式预算（美元）')
@@ -354,6 +375,8 @@ async function main(): Promise<void> {
     .command('swarm')
     .alias('hive')
     .description('以 Hive 蜂群方式完成一个目标（多 agent 并行）')
+    .option('--link <name>', '作为具名成员加入本地 Hive Link')
+    .option('--room <room>', 'Hive Link 房间（默认 default）')
     .argument('[goal...]', '目标描述')
     .option('--strategy <name>', '策略：auto（默认）/ fanout / best-of-n / critique / research / 自定义')
     .option('-t, --template <name>', '--strategy 的兼容别名')
@@ -405,6 +428,8 @@ async function main(): Promise<void> {
         missionInput(swarmTemplates(), goalText, opts.strategy ?? opts.template ?? config?.swarm.strategy ?? DEFAULT_STRATEGY, n);
       const roleModels = parseRoleModels(opts.roleModel ?? []);
       await runChat({
+        link: opts.link,
+        room: opts.room,
         maxSteps: opts.maxSteps,
         maxBudgetUsd: opts.maxBudgetUsd,
         allowedTools: opts.allowedTools,

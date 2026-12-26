@@ -6,7 +6,16 @@
 
 `roast` 默认打开 Hive Deck，输入目标即可发起任务。Queen 负责理解、规划、派发、整合与验证，子 agent 通过消息和黑板协作；等待子 agent 时不发模型请求，不消耗 token。简单或耦合紧密的工作可以由 Queen 自己完成。
 
-`Ctrl+G` 在 Deck 和 [Chat](#chat) 之间切换，两边分别保留输入草稿。`ui.home: "chat"` 把 Chat 设为首页；`--chat`（别名 `--solo`）或 `--hive` 只覆盖本次启动。首次配置和文件夹信任流程不变。Ignition 铺满窗口的 ASCII 蜂巢动画从首帧写出后播放约 1300 毫秒：蜂王格先点火，光环扩散后全部冷却，完成帧保持约 300 毫秒。任意按键或鼠标左键点击可跳过，可打印字符会进入输入框；按键释放、鼠标滚轮和终端能力回复不触发跳过，也不写进草稿。reduced motion 或 `TERM=dumb` 直接进入首页。带目标启动 Hive 时跳过动画。动画直接按差分写入终端，结束时在同一次同步刷新中清屏并画出工作面，不会留下上一帧的色块；支持同步输出的终端（Windows Terminal、iTerm2、WezTerm、Kitty 等）切换时不会闪烁。
+`Ctrl+G` 在 Deck 和 [Chat](#chat) 之间切换，两边分别保留输入草稿。`ui.home: "chat"` 把 Chat 设为首页，`--chat`（别名 `--solo`）或 `--hive` 只覆盖本次启动。首次配置和文件夹信任流程不变。
+
+启动时的蜂巢光环从首帧写出后播放约 840 毫秒。按键或单击左键可以跳过，可打印字符会进入输入框，`Ctrl+P` 直接打开命令面板。按键释放、滚轮和终端能力回复不会打断动画。带目标启动、减少动态效果或 `TERM=dumb` 时直接进入工作界面。
+
+### 搜索和导航
+
+- 按 `Ctrl+P` 搜索命令或设置。例如可以输入「蜂群」「角色模型」「/link」或「motion」。支持空格分词、英文缩写、方向键、Tab、PgUp / PgDn、Home / End。按 `Enter` 或双击打开，`Esc` 返回。搜索文字不会进入会话或发送给模型。
+- 按 `Ctrl+F` 查找当前对话或选中成员的输出。列表从最近的内容开始，搜索范围是当前排版下已显示的文字行。按 `Enter` 跳到原文，按 `Esc` 退出搜索。要搜索折叠的思考内容，先按 `Ctrl+T` 展开。查找输入历史用 `Ctrl+R`。
+- 在搜索框中用 `Ctrl+U` 清空。输入框中以 `/` 开头时也能按中文说明或英文缩写查找命令。非前缀匹配第一次回车只补全，确认后再按回车执行。双击候选可以补全命令、文件或成员。
+- 出现提问卡时可用 `↑↓` 或 `Tab` 选择建议，再按 `Enter`。也可直接输入回答，包括数字开头的内容。`Esc` 跳过。
 
 ```sh
 roast hive                                          # 打开 Deck
@@ -17,6 +26,21 @@ roast hive --strategy research --print "调研项目里的错误处理方式"
 
 `roast swarm` 是兼容命令；`--strategy` 的旧别名 `-t/--template` 仍可用。`roast -p` 保持单 agent 管道语义；`roast hive --print` 和 `roast swarm --print` 使用 Hive 任务。非 TTY 必须提供目标。
 
+### 蜂群设置
+
+输入 `/hive` 或点击底部的“/hive 设置”，即可查看当前策略、角色模型和成员。已经写好草稿时，按 `Ctrl+P` 搜索“蜂群设置”也能打开，退出面板后可以接着写。
+
+直接输入关键词筛选，按 `↑↓` 移动，`Enter` 打开或确认，`Esc` 逐层返回。也可以单击选中、双击打开。搜索内容只用于筛选。
+
+| 入口 | 用法 |
+|---|---|
+| 策略与并行数 | 选择模板，预览人数和分工。也可用 `/strategy` 直达 |
+| 角色模型 | 按角色分配模型和推理强度，或恢复 Queen 自动选择。也可用 `/hive models` 直达 |
+| 成员与报告 | 按成员名、角色或任务搜索，查看任务和报告，管理仍在运行的成员。也可用 `/agents` 直达 |
+| 发送指示 | 选中 Queen 或活跃成员，在独立输入框写指示并按 `Enter` 发送 |
+| 主会话模型 | 切换 Queen 使用的模型和推理强度。也可用 `/model` 直达 |
+| 发起任务 | 空闲时可用。填写目标并按 `Enter`，按当前策略启动任务 |
+
 ### 任务与输入
 
 | Deck 输入 | 行为 |
@@ -24,8 +48,8 @@ roast hive --strategy research --print "调研项目里的错误处理方式"
 | 空闲时发送目标 | 用当前策略和并行数发起新任务 |
 | 运行中发送文字 | 排队给 Queen，在下一个 step 送达 |
 | `@w2 文本` | 向成员 w2 发 steer 指示；`@queen` 给 Queen 插话 |
-| `/hive [策略] [n] [目标]` | 无参数进入 Deck；带目标发起任务；`/swarm` 是别名 |
-| `/strategy [名称] [n]` | 设置本会话默认策略；无参数打开选择面板 |
+| `/hive [策略] [n] [目标]` | 无参数进入 Deck 并打开蜂群设置。带目标时直接发起任务。`/swarm` 是别名 |
+| `/strategy [名称] [n]` | 设置本会话默认策略，无参数打开选择面板 |
 | `/chat` | 切换到 Chat |
 
 `@` 补全优先列出成员，其次是文件；文件补全只插入路径文本。两种工作面都显示排队消息的数量和首条摘要；中断后排队内容回到输入框。Deck 输入区右侧显示策略，使用 n 的策略还显示当前并行数。界面和 `logs show` 显示你输入的目标，发给模型的任务简报保存在日志中，恢复时使用原文。
@@ -44,9 +68,11 @@ roast hive --strategy research --print "调研项目里的错误处理方式"
 
 `swarm.strategy` 默认 `auto`；`swarm.n` 默认 3，`-n` 范围 2–8。`roast hive --list-strategies` 列出策略，`--list-templates` 仍可用。auto 和 fanout 通过任务图推进可拆分工作；best-of-n 保持手工派发候选和 judge，可给候选设置 verify；research 只派 scout，可用图或手工派发。小任务或耦合紧密时 Queen 仍可自行完成。
 
-`/strategy` 或点击 Deck 的策略标记先选择策略。fanout、best-of-n、research，以及 playbook 含 `{{n}}`（允许空格）或 YAML 定义了 n 的自定义策略，再选择 2–8 的并行数；Enter 或双击确认，Esc 返回策略列表。当前策略预选本会话的 n，其他策略优先用 YAML 的 n，否则沿用本会话的 n。auto、critique 直接确认并保留 n。
+输入 `/strategy` 或点击 Deck 输入区右侧的策略标记，搜索并选中策略。`auto` 和 `critique` 直接应用并保留本会话的并行数。`fanout`、`best-of-n`、`research` 以及 playbook 含 `{{n}}`（允许空格）或 YAML 定义了 `n` 的自定义策略，会打开并行数调节器。
 
-`/strategy best-of-n` 直接进入该策略的并行数列表；`/strategy best-of-n 5` 同时设置两者；`/strategy 4` 只改当前策略的 n。未知策略或越界数字不会改变状态。所有策略都接受显式 n，它也作为任务简报中“最多 n 个并发 writer”的上限；`/hive` 面板使用本会话当前的 n。
+用 `←→` 调整人数，说明随数值更新。`↑` 或 `+` 增加，`↓` 或 `-` 减少，`Home` / `End` 跳到 2 / 8。也可以在调节行滚动鼠标，或点击加减号、人数指示点。按 `Enter` 或点击“应用”才会生效。`Esc` 放弃本次调整，返回刚才选中的策略。当前策略沿用本会话的 `n`，切换策略时优先使用 YAML 给出的 `n`，未指定时沿用会话值。
+
+`/strategy best-of-n` 直接调整该策略的并行数。`/strategy best-of-n 5` 同时设置策略和并行数。`/strategy 4` 只改当前策略的 `n`。未知策略或越界数字不会改变设置。所有策略都接受显式 `n`，它也限定任务简报中允许同时工作的 writer 数量。
 
 自定义 YAML 放在 `~/.roast/strategies/` 或 `.roast/strategies/`，也兼容原 `templates/` 目录及 `prompt` 字段；同一配置层同名时 `strategies/` 优先。项目策略覆盖同名内置或用户策略需要文件夹信任。
 
@@ -100,18 +126,21 @@ Queen 用 `plan_tasks` 定义可执行任务图，supervisor 按依赖派发，�
 
 ### Deck 与计划板
 
-以下尺寸均指扣除右侧留白和底部一行后的视口。宽度 ≥112 列时，Deck 是蜂群、任务、信号三栏；70–111 列保留蜂群与任务，把信号放在中栏第 4 页；<70 列只显示一栏，用 `[` / `]` 切换蜂群、计划、输出、改动、信号。高度 <12 行隐藏头部，<8 行只保留摘要、输入和状态栏。默认空闲画布显示发起任务、Queen 派发成员、查看结果与指挥成员的三步说明；恢复会话时还显示最近任务。
+底部留出一行并扣除右侧留白后，Deck 根据可用宽度调整布局。112 列及以上同时显示蜂群、任务、信号三栏。70–111 列保留蜂群与任务两栏，信号页位于改动和消息之间。小于 70 列时，按 `F6` 在输入框、蜂群和任务区之间切换，信号页排在用量之后。低于 12 行时隐藏头部，低于 8 行时只保留摘要、输入和状态栏。
 
-| 宽屏任务页 | 内容 |
+在任务区按 `←→` 或点击页签切换页面。方括号标出当前页，宽度不足时只显示它和附近的页签。空闲画布显示发起任务、打开设置、搜索命令和指挥成员的方法。恢复会话时还会显示最近任务。
+
+| 页面 | 内容 |
 |---|---|
-| `1` 计划 | Queen 的任务计划，以及 Queen 和选中成员的待办；没有有效计划时按子 agent 生成任务 |
-| `2` 输出 | 选中成员的 Markdown 与流式输出，默认 Queen；工具显示摘要和增删统计 |
-| `3` 改动 | 成员 worktree 相对基线的 diffstat / diff；Queen 显示当前工作区的 git diff |
-| `4` 消息 | 消息时间线 |
-| `5` 黑板 | 键、版本、作者和值 |
-| `6` 用量 | 本任务按 agent / 模型聚合的 token 和费用；缺少定价时总价显示“未知” |
+| 计划 | Queen 的任务计划，以及 Queen 和选中成员的待办。没有有效计划时按子 agent 生成任务 |
+| 输出 | 选中成员的 Markdown 与流式输出，默认 Queen。工具显示摘要和增删统计 |
+| 改动 | 成员 worktree 相对基线的 diffstat / diff。Queen 显示当前工作区的 git diff |
+| 消息 | 消息时间线 |
+| 黑板 | 键、版本、作者和值 |
+| 用量 | 本任务按 agent / 模型聚合的 token 和费用。缺少定价时总价显示“未知” |
+| 信号 | 审批请求、成员消息、黑板更新与提醒。宽屏时独立显示在右栏 |
 
-中屏插入信号页后，消息、黑板、用量依次为 `5`、`6`、`7`。改动页打开时才读取 git，切页可中断，结果缓存到成员下一次状态变化，不修改索引、HEAD 或文件。大型 diff 会截断。
+面板聚焦时仍可用数字键直达页面。按 `F1` 查看当前布局的快捷键。改动页打开时才读取 git，切页可中断，结果缓存到成员下一次状态变化，不修改索引、HEAD 或文件。大型 diff 会截断。
 
 计划页读取任务图的新状态，头行显示成员尝试序号（如 `w4#2`）、未满足的依赖（如 `← t1`）和已缓存的 `+增 −删`，续做不重复累加同一 worktree 的统计。详情还显示 scope、verify、评审轮数、每次尝试的成员与状态、依赖状态和 note。标题按内宽换行，小窗格最多三行，超出显示“Enter 展开”。旧的展示计划 `{"tasks":[{"id":"t1","title":"实现限流","role":"worker","acceptance":"测试通过","dependsOn":[]}]}` 和顶层数组仍可读取：数字 id 转为字符串，标题接受 task、name、description，无效或重复条目跳过，状态按手工派发时的 task_id 推导。
 
@@ -131,15 +160,15 @@ Queen 用 `plan_tasks` 定义可执行任务图，supervisor 按依赖派发，�
 | `Tab` | 输入框仅补全；面板中切到下一栏 |
 | `Shift+Tab` | 输入框切换权限模式；面板中切到上一栏 |
 | `F6` / `Shift+F6` | 正向 / 反向切焦点 |
+| `Ctrl+P` | 从输入框或面板打开命令面板，直接搜索设置和操作 |
 | `Space`（蜂群栏） | 打开选中成员的操作菜单 |
 | `i` 或 `Esc` | 面板返回输入框 |
 | `↑↓`、`j` / `k` | 面板选择成员或滚动 |
 | `PgUp` / `PgDn`、`g` / `G` | 翻页、到顶 / 到底 |
-| `1`–`6` | 面板聚焦时切任务页；中屏用量为 `7` |
-| `[` / `]` | 窄屏面板切页 |
-| `m` | 在输入框预填 `@选中成员 ` |
+| `←→` 或 `[` / `]` | 面板聚焦时切换任务页。在输入框中，方向键仍用于移动光标 |
+| `m` | 在独立输入框给选中成员发指示，保留主草稿 |
 | `p` | 暂停或继续选中成员 |
-| 连按两次 `x` | 取消选中成员及其子树 |
+| 2 秒内连按两次 `x` | 取消选中成员及其子任务 |
 | `d` | 查看选中成员改动 |
 | `Ctrl+O` | 查看选中成员最近工具的详情，再按一次或 Esc 关闭 |
 | `Ctrl+T` | 展开或折叠全部思考过程，见[思考过程](#思考过程) |
@@ -158,9 +187,11 @@ Queen 用 `plan_tasks` 定义可执行任务图，supervisor 按依赖派发，�
 
 ### Deck 鼠标与引导
 
-单击面板聚焦；单击成员或计划行选中对应成员。双击成员打开输出，双击计划或待办行展开计划详情；任务区计划页也可按 Enter 展开。右键成员或计划行打开“查看输出 / 查看改动 / 发送指示 / 暂停或继续 / 取消”菜单，取消需要再次确认。点击页签切换任务页，输出和改动页右侧显示当前成员；点击信号打开对应审批、消息发送者或黑板键。点击策略标记打开策略选择，点击状态栏权限胶囊切换权限模式。
+单击面板聚焦，单击成员或计划行选中对应成员。双击成员打开输出，双击计划或待办行展开计划详情。右键成员或计划行，或在蜂群栏按 `Space`，打开可搜索的成员菜单。可以查看输出、改动、完整任务和报告，也可以给活跃成员发指示、暂停或继续执行。取消操作需要再次确认。历史成员和已经结束的成员只提供查看操作。
 
-浮层列表支持单击选择、双击确认和滚轮滚动；审批卡点击可见选项即可回答。强制审批仍只能允许一次或拒绝，不能保存授权规则。Chat 的成员栏也可点击进入 Deck。
+输出和改动页右侧显示当前成员。点击信号打开对应审批、消息发送者或黑板键。点击策略标记打开策略选择，点击状态栏权限胶囊切换权限模式。
+
+审批或提问卡出现时，先处理卡片。可用 `↑↓` 选择、`Enter` 确认，也可点击可见选项。`Esc` 拒绝授权或跳过问题。强制审批仍只能允许一次或拒绝，不能保存授权规则。处理完卡片后回到原面板，未发送的成员指示会保留。Chat 的成员栏也可点击进入 Deck。
 
 `ui.mouse` 默认 `true`。`/mouse [on|off]` 只切换本会话的鼠标报告，无参数时切换当前状态；关闭后可直接拖选文字。开启时按住 `Shift` 拖动也能选择文字。不支持 SGR 鼠标的终端可用全部键盘操作。
 
@@ -185,18 +216,21 @@ Queen 用 `plan_tasks` 定义可执行任务图，supervisor 按依赖派发，�
 
 ### 角色模型
 
-可以为每个角色指定模型：
+打开 `/hive models`，输入角色名或中文职责筛选。比如输入“调研”可以找到 scout。按 `Enter` 进入该角色的模型列表，选择一种方式。
 
-- `/hive models` 打开面板，为 lead、worker、scout、critic、judge 选择模型和推理强度，保存在配置的 `swarm.models` 和 `swarm.efforts` 中。值为 `inherit` 表示跟随主会话。
-- 命令行临时指定，可以重复使用，不写入配置：
+| 选择 | 后续派生成员的行为 |
+|---|---|
+| 由 Queen 自动选择 | 解除固定设置。Queen 按任务、价格和上下文长度选择，信息不足时跟随主会话 |
+| 跟随主会话模型与推理强度 | 显式设置 `inherit`。主会话切换模型时跟随，Queen 不能另行分配 |
+| 指定模型 | 搜索已配置或自动发现的模型，也可手动输入 `provider:model`，再确认推理强度。Queen 不能更改指定模型 |
 
-  ```sh
-  roast swarm "修复测试并评审" --role-model worker=deepseek:deepseek-chat --role-model critic=claude:claude-sonnet-5-5
-  ```
+设置保存在 `swarm.models` 和 `swarm.efforts` 中。已运行的成员继续使用原设置。保存后返回原角色，按 `Esc` 返回上一级。Queen 本身的模型可用 `-m`、`/model` 或 `--role-model queen=…` 设置。
 
-  `/hive`（`/swarm`）里同样可以加 `--role-model`。Queen 的模型用 `-m`、`/model` 或 `--role-model queen=…` 设置。
+命令行临时指定角色模型时可以重复使用 `--role-model`，也可在 `/hive`（`/swarm`）后使用。临时指定不会写入配置。
 
-没有指定模型的角色，由 Queen 根据已配置模型的价格和上下文长度选择，信息不够时跟随主会话。你指定过的角色（包括 `inherit`）Queen 不能更改。
+```sh
+roast swarm "修复测试并评审" --role-model worker=deepseek:deepseek-chat --role-model critic=claude:claude-sonnet-5-5
+```
 
 ### 自定义角色
 
@@ -266,6 +300,92 @@ v2 任务图及 attempts 随黑板恢复，图派生的成员也恢复 taskId、
 
 历史成员带 `↺` 标记（ASCII 为 `~`），可查看输出和关联计划，不能暂停、取消、发指示、路由或合并，也不占新会话的成员限额。历史工作区不可直接操作；未合并 worktree 保留在磁盘，可用 `roast worktrees list` 查看。中断时未提交的文本标记“（已中断，未发送给模型）”，仅供界面回看，不进入模型历史。恢复后的黑板继续供 Queen 的 `board_read` / `board_list` 使用。
 
+## Hive Link
+
+通常，先让自己正在用的工具互相找到，等需要后台执行时再授权 Roast 启动其他程序。房间按本机操作系统用户的 `ROAST_HOME`、项目绝对路径和房间名隔离。不同工作树路径默认属于不同项目。Link 不监听网络端口，不要求启动常驻服务，也不要求配置 Roast 的付费模型。
+
+### 把两个原生会话接到一起
+
+1. 在共同的项目根目录检查配置，确认可信后执行 `roast trust`。信任会启用项目内的扩展和相关配置，见[文件夹信任](#文件夹信任)。
+2. 用 `roast link config codex --format codex` 生成 [Codex](https://developers.openai.com/codex/mcp/) 的 TOML 片段，用 `roast link config claude --format claude` 生成 [Claude Code](https://code.claude.com/docs/en/mcp) 的 `.mcp.json` 片段。命令只打印设置。将 `roast-link` 服务分别加入各自的项目级 MCP 配置并重新加载。生成的设置包含本机绝对路径，避免提交或在不同项目中全局复用。
+3. 在 Codex 中说「用 hive_peers 找到 claude，再用 hive_delegate 请它评审登录接口，验收条件是失败不会重复写入」。在 Claude Code 中说「用 hive_inbox 查看委托，领取并执行，完成后把复现步骤和结论发给委托人」。回到 Codex 让它查看报告。
+4. 同时使用 Roast 时，执行 `roast --link queen` 或 `roast hive --link queen`。用 `/link` 打开房间，或按 `Ctrl+P` 搜索「互联房间」。新消息显示在 Chat 提示和 Deck 信号栏，不会自动发给模型。恢复会话时需再次指定 `--link`。
+
+房间中可搜索在线成员、收件箱、任务、黑板、共享经验、Arena 和托管费用。按 `Ctrl+R` 刷新，`Enter` 查看详情，`Esc` 逐层返回。选中在线成员后可以编写、预览和确认发信。退出确认页会保留未发送的文字。定向消息在房间历史中仍然可见。需要纯文本摘要时用 `/link peers`、`/link inbox`（最近 20 条）或 `/link tasks`。
+
+`config` 后的名称是成员身份，可以自定义。省略 `--format` 时生成通用 `mcpServers` JSON。[OpenCode v2](https://opencode.ai/docs/mcp-servers/) 可用 `roast link config opencode --format opencode`。生成时也可加 `--read-only` 或 `--snapshots`，含义同下方的 `serve`。自定义过 `ROAST_HOME` 时，确保客户端启动服务时也使用同一目录。
+
+也可以直接为支持 stdio 的客户端设置以下命令。每个客户端各自启动一个长连接进程，不能用同名进程挤掉在线成员。服务读写 stdin/stdout，直接在终端运行会等待协议请求。
+
+```sh
+roast link --room api serve --name codex --harness codex --capability review
+roast link --room api serve --name claude --harness claude-code
+roast --link queen --room api
+```
+
+外部进程的工作目录不同，可给 `serve` 加 `--project <项目绝对路径>`。`--read-only` 仅开放查询。`--snapshots` 额外允许读取冻结补丁，可写服务还可冻结当前项目。快照可能包含源码，请先检查可分享范围。房间名默认 `default`，与成员名一样使用 1–48 位英文字母、数字、下划线或连字符，首位为字母或数字。`user` 保留给本机 CLI 操作员。`--capability` 是成员自述，用于发现同伴。
+
+### 协作工具
+
+| 目标 | 工具和约定 |
+|---|---|
+| 发现成员 | `hive_peers` 返回本端身份、房间和在线成员 |
+| 发送与接收 | `hive_send({to,text,replyTo?,taskId?})`，`to:"*"` 广播。`hive_inbox({after,wait})` 传上次返回的 cursor，wait 最多 50 秒。重复读同一游标不会消费消息 |
+| 共享材料 | `hive_board` 列键，传 key 读值。`hive_publish({key,value,version})` 用 0 新建，用当前版本更新，冲突时先重读 |
+| 派发与评审 | `hive_delegate({to,goal,acceptance?,dependsOn?,reviewOf?,challengeOf?})`。依赖是已有任务 ID。`reviewOf` 引用已冻结快照，托管评审只读。`challengeOf` 委托另一端为冻结实现补测试。用 `hive_tasks` 查询任务，加 id 看完整信息 |
+| 领取与交付 | `hive_claim({id})` 只允许一位成员领取。`hive_report({id,status,report})` 的 status 为 done、partial 或 failed。`hive_handoff({id,to,report})` 交给下一位。两者都可以补充 decisions、failedAttempts、todo 和 checks |
+| 冻结与查看 | 开启 `--snapshots` 后，持有人可在首次改动前和交接前分别执行 `hive_checkpoint({id})`。`hive_diff({id})` 对比这两次快照，只有初始快照时对比 HEAD |
+| 共享经验 | `hive_remember({key,text,files?})` 新建记忆。`hive_recall({query?})` 查找相关记录及是否需要重新验证 |
+| 取消与回看 | `hive_cancel({id})` 由创建者或本次领取者发起。`hive_replay({task?,after?,limit?})` 按游标读取房间事件 |
+
+普通委托会留在队列中。独立会话需要主动查收和领取，MCP 无法强制唤醒空闲模型。接收方可在调用工具时长轮询。想让某个成员派发后立即执行，可预先授权[单次接单](LINK-DRIVERS.md#只接受一次新委托)。接单只接受指定在线连接新建的直接委托。**不要给不信任的成员预授权。**
+
+任务依赖在上游报告 done 后解除。上游的报告、测试自述和未合并改动应分别审阅。托管任务会收到上游报告，代码需显式合并、交接或指定评审快照。取消独立会话中的任务会阻止继续提交报告，仍需在该工具中停下实际工作。离线成员持有的任务不会被静默接管，操作员可用 `link handoff` 重新分配。Link 房间和同一 Roast 会话内的 `/board`、任务图、`@成员` 分开管理。
+
+### 在命令行协调
+
+```sh
+roast link peers
+roast link send claude "请检查重试是否幂等"
+roast link publish api/v1 "重试沿用 requestId"
+roast link board api/v1
+roast link delegate codex "修复重复写入" --acceptance "并发重试只写入一次"
+roast link tasks t1
+roast link delegate claude "给出最小反例" --review-of t1
+roast link inbox --after 0 --wait 20
+roast link status
+roast link replay --follow
+```
+
+`t1` 代表已冻结的实际任务编号。`--after <id>` 可给 delegate 添加依赖，可重复。`roast link --json status` 供脚本读取，`--json` 也可用于其他 link 子命令。`replay --at <序号>` 查看截至该事件的状态，`--task <id>` 筛选事件。时间线显示 UTC 时间。托管费用按尝试记录，任何一次缺价或尚未结束时总价显示未知。独立客户端自己的消费由其账户记录。
+
+- [托管驱动与单次接单](LINK-DRIVERS.md)介绍 `run` 和 `worker`，可用 codex、claude、acp、custom。`roast` 驱动使用现有 Roast 配置，默认 plan，`--write` 使用 acceptEdits。`--approve` 授权本次运行和相关计费、外发，`--fallback` 另授权失败后的一次接力。
+- [接力、分叉与回写](LINK-RELAY.md)介绍 `checkpoint`、`handoff`、`checkout`、`fork` 和 `apply`。托管写入只在新工作树里进行。外部程序仍可能访问其他目录。`--confirm` 只接受已预览的完整快照 ID。
+- [Arena](LINK-ARENA.md)介绍 `link race`、`link compare` 和 `roast arena`。把同一起点的多份实现与每一份测试交叉组合，冻结后再决定是否执行和合并。可用 `link delegate claude "补回归测试" --challenge-of t1` 从 t1 派生出题任务。托管运行需 `--write`，独立会话需在一致的代码上修改测试并用 `hive_checkpoint` 冻结。
+
+`peers`、`board`、`tasks` 和 `recall` 的列表可用 `--offset` 和 `--limit` 分页。消息和回放使用事件游标。大任务被截断时，用 `roast link tasks t1 --field report` 等命令读取完整字段。支持 MCP 资源的客户端还可打开 `roast://hive/guide` 查看协作说明。
+
+`link run` 与 `link worker` 支持 `--model`，Codex 还可要求 `--fast`。并行竞赛使用 `--codex-model` 和 `--claude-model` 分别指定，`--fast` 只作用于 Codex。指定模型或 Fast 时不支持自动回退。示例及计费边界见[选择模型和 Fast](LINK-DRIVERS.md#选择模型和-fast)。
+
+稀疏检出缺少已跟踪文件时，先恢复完整工作树再接力。回写涉及的原文件和新文件合计最多 256 MiB。Arena 默认不复制依赖，`--with-deps` 会检查链接、敏感文件与读取权限，拒绝越界和未获授权的内容。
+
+### 共享项目记忆
+
+```sh
+roast link remember api-retry "重试时必须沿用第一次的请求 ID" --file src/api.ts
+roast link recall retry
+roast link verify api-retry
+roast link forget api-retry
+```
+
+`--file` 可重复，最多 12 个项目内普通文件，单个最多 8 MiB。记录包含作者、时间、可用的 Git 版本和关联路径。文件内容变化、消失或不可读取时标为 `stale`。`verify` 表示你已人工复核并更新文件基线，不运行测试；`forget` 从当前列表撤下该条目。没有关联文件时无法自动判断内容过期。共享记忆与 Roast 原有的 `/memory` 分开，不会自动发给每个模型。
+
+### 信任与存储
+
+房间内的消息、报告、黑板和记忆对同房间成员可见，定向消息仅控制收件箱筛选。历史保存在 `~/.roast/link/`，撤下记忆、回退原生会话或取消任务不会抹掉协作历史。文件快照使用 Git 本地引用 `refs/roast/relay/`，镜像推送可能包含它们。不要在任务或报告中传密钥。
+
+本机同账户的客户端属于同一信任范围，成员名不提供安全认证。只连接可信的客户端。Roast 不会把外部成员的文字当成用户授权，MCP 服务不提供执行任意命令、应用补丁或批准测试的工具。外部 CLI、测试和插件都可能访问网络或其他文件，Git 工作树和临时目录只隔离改动。对不可信的代码和工具，请另行使用系统沙箱。
+
 ## 配置供应商
 
 运行 `roast config` 打开配置向导（对话中用 `/provider` 或 `/config`）。依次选择供应商、填写地址和模型、输入 API Key 和推理强度，最后确认保存。
@@ -290,7 +410,8 @@ Claude 使用 Anthropic 协议，其余都是 OpenAI 兼容协议。自定义端
 
 向导操作：
 
-- `Tab`/`Shift+Tab` 或 `↑↓` 切换字段，`←→` 或空格切换推理强度、默认模型和认证方式，`Esc` 返回。
+- 供应商和预设列表支持中英文搜索，`↑↓` 或 `PgUp` / `PgDn` 移动，`Enter` 或双击打开。
+- `Tab` / `Shift+Tab`、`↑↓` 或滚轮切换字段，单击可以定位光标。`←→`、空格或单击切换推理强度、默认模型和认证方式。`Esc` 返回。
 - 模型可以填多个 ID，用逗号分隔，第一个作为默认模型。留空时，输入密钥后会自动获取模型列表；也可以在密钥页或确认页按 `Ctrl+L` 打开列表。在列表中输入文字搜索，`Enter` 勾选，`Ctrl+R` 刷新，选完后选"完成选择"。
 - 本地服务不需要密钥时，在密钥页把认证设为"无密钥"。
 - 同一个供应商可以添加多次（比如两个自定义端点），向导会分配不同的 ID。
@@ -438,6 +559,8 @@ Chat 是单 agent 对话工作面，用 `--chat`、`/chat` 或 `Ctrl+G` 进入�
 | 按键 | 作用 |
 |---|---|
 | `Enter` | 发送 |
+| `Ctrl+P` | 打开命令面板，按中文或英文搜索设置和工具 |
+| `Ctrl+F` | 搜索已显示的对话行，`Enter` 定位原文 |
 | `Alt+V` / `Ctrl+V` | 附加剪贴板中的图片，见[图片附件](#图片附件) |
 | `Shift+Enter`、`Alt+Enter`、`Ctrl+J`，或在行尾输入 `\` | 换行 |
 | `Esc` | 运行中：中断。空闲时在 600 毫秒内按两次：打开回退菜单 |
@@ -542,7 +665,9 @@ Chat 和 Deck 都可以把截图、设计稿或报错图片直接发给模型，
 | `/skills` | 选择并运行技能 |
 | `/mcp` | MCP 服务器的连接状态 |
 | `/logs` | 运行日志 |
-| `/hive [策略] [n] [目标]`（`/swarm`） | 无参数进入 Deck，带目标发起任务；`/hive models` 设置角色模型 |
+| `/hive [策略] [n] [目标]`（`/swarm`） | 无参数打开蜂群设置，带目标发起任务，`/hive models` 设置角色模型 |
+| `/link [peers\|inbox\|tasks]` | 查看互联房间、消息和任务，选择在线成员可发送消息 |
+| `/ui` | 预览和保存界面偏好 |
 | `/strategy [名称] [n]` | 设置本会话默认策略，无参数打开面板 |
 | `/chat` | 切到 Chat |
 | `/mouse [on|off]` | 切换本会话鼠标报告；关闭后可直接拖选文字 |
@@ -558,6 +683,8 @@ Chat 和 Deck 都可以把截图、设计稿或报错图片直接发给模型，
 `/model` 面板会自动获取供应商的模型列表，可以搜索，`Ctrl+R` 刷新，选好模型后再选推理强度。也可以直接输入 `/model deepseek:deepseek-chat high`，只写模型名时使用当前供应商。主会话和子 agent 都空闲时才能切换。切换会写入会话日志，恢复会话时沿用，但不会修改配置中的默认模型。
 
 ### 外观
+
+用 `/ui` 打开界面与动效面板。`↑↓` 选择项目，`←→` 或 `Enter` 切换预览。`Ctrl+S` 或选中「保存更改」后按 `Enter` 只保存已修改的项目，`Esc` 还原预览。启动界面在下次启动时生效，环境变量的优先级高于预览和已保存的值。
 
 - 主题：`aurora`（默认）、`ember`、`daylight`（适合浅色终端）、`mono`。环境变量 `ROAST_THEME` 优先于配置。设置了 `NO_COLOR`、`FORCE_COLOR=0` 或 `TERM=dumb` 时使用 `mono`。
 - `ui.ascii: true` 或 `ROAST_ASCII=1`：边框和装饰只用 ASCII 字符。
@@ -581,7 +708,7 @@ Chat 和 Deck 都可以把截图、设计稿或报错图片直接发给模型，
 
 文件 edit / multi_edit / write 审批卡片会在读权限允许且文件状态有效时预览 diff，最多 12 行，超出部分用 `Ctrl+O` 查看完整详情。新文件可以直接预览；越界、UNC、未读取或过大的现有文件不自动预览。merge_worktree 审批显示 diffstat；bash 显示完整命令、worktree 执行路径和高危或只读角色触发强制询问的原因。预览和 `Ctrl+O` 不会批准操作。
 
-审批时，`1` 或 `y` 允许一次，`2` 本会话内始终允许，`3` 本项目始终允许，`4`、`n` 或 `Esc` 拒绝；也可以用 `↑↓` 选择后按 `Enter`。高危操作只能选允许一次或拒绝。本会话的授权写在会话日志里，恢复会话后仍然有效。本项目的授权保存在 `~/.roast/projects/<hash>/settings.json`，不会进入仓库。
+审批时，用 `↑↓` 或 `Tab` 选择，按 `Enter` 确认。`y` 允许一次，`n` 或 `Esc` 拒绝。高危操作只提供本次允许或拒绝。普通审批可选择本会话或本项目始终允许，仍兼容原有数字快捷键。会话授权写入会话日志，恢复后继续有效。项目授权保存在 `~/.roast/projects/<hash>/settings.json`，不会进入仓库。
 
 ### 帮我审批
 

@@ -32,7 +32,8 @@ it('shows the two-step panel, preserves current n and applies non-n strategies d
   try {
     await tick();
     expect(ui.lastFrame()).toContain('并行数');
-    expect(ui.lastFrame()).toContain('5 · 5 个 worker');
+    expect(ui.lastFrame()).toContain('5 个 worker');
+    expect(ui.lastFrame()).not.toContain('6 个 worker');
     ui.stdin.write('\r');
     await tick();
     expect(store.getState().meta).toMatchObject({ strategy: 'best-of-n', n: 5, overlay: null, toast: { text: '策略 best-of-n · n 5' } });
@@ -58,6 +59,40 @@ it('shows the two-step panel, preserves current n and applies non-n strategies d
     expect(store.getState().meta).toMatchObject({ strategy: 'critique', n: 6, overlay: null, toast: { text: '策略 critique' } });
   } finally {
     simple.unmount();
+  }
+});
+it('previews a single count, clamps rapid changes, and cancels back to the same strategy', async () => {
+  const store = createUiStore();
+  store.setMeta({ strategy: 'auto', n: 4, overlay: 'strategy' });
+  const ui = render(<StrategyPanel store={store} strategies={loadStrategies('', '')} height={9} />);
+  try {
+    await tick();
+    ui.stdin.write('独立实现');
+    await tick();
+    ui.stdin.write('\r');
+    await tick();
+    expect(ui.lastFrame()).toContain('4 个 worker');
+    ui.stdin.write('\x1b[C');
+    ui.stdin.write('\x1b[C');
+    await tick();
+    expect(ui.lastFrame()).toContain('6 个 worker');
+    expect(store.getState().meta).toMatchObject({ strategy: 'auto', n: 4 });
+    ui.stdin.write('\x1b');
+    await tick();
+    ui.stdin.write('\r');
+    await tick();
+    expect(ui.lastFrame()).toContain('4 个 worker');
+    ui.stdin.write('\x1b[H');
+    ui.stdin.write('\x1b[D');
+    await tick();
+    expect(ui.lastFrame()).toContain('2 个 worker');
+    ui.stdin.write('\x1b[F');
+    ui.stdin.write('+');
+    ui.stdin.write('\r');
+    await tick();
+    expect(store.getState().meta).toMatchObject({ strategy: 'best-of-n', n: 8, overlay: null });
+  } finally {
+    ui.unmount();
   }
 });
 it('validates text commands without changing state on errors and opens named n selection', async () => {
@@ -95,6 +130,15 @@ it('validates text commands without changing state on errors and opens named n s
     ).toContain('未知策略');
     await runSlash('/strategy best-of-n', ctx);
     expect(store.getState().meta).toMatchObject({ strategyStep: 'best-of-n', overlay: 'strategy', strategy: 'critique', n: 7 });
+    await runSlash('/hive best-of-n 9', ctx);
+    expect(store.getState().meta).toMatchObject({ strategy: 'critique', n: 7 });
+    await runSlash('/hive', ctx);
+    expect(store.getState().meta).toMatchObject({ overlay: 'swarm', strategyStep: undefined });
+    await runSlash('/hive models', ctx);
+    expect(store.getState().meta.overlay).toBe('hive-models');
+    const missions: unknown[] = [];
+    await runSlash('/hive research 5 核对引用', { ...ctx, send: (mission) => missions.push(mission) });
+    expect(missions).toMatchObject([{ kind: 'mission', goal: '核对引用', strategy: { name: 'research' }, n: 5 }]);
   } finally {
     await session.shutdown();
   }

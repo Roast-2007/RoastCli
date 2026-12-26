@@ -2,7 +2,7 @@ import { Text } from 'ink';
 import { terminalText } from '../../core/terminal-text.js';
 import type { OutputRow } from '../output-rows.js';
 import { useTheme } from '../theme.js';
-export function OutputLine({ row }: { row: OutputRow }) {
+export function OutputLine({ row, highlight }: { row: OutputRow; highlight?: boolean }) {
   const theme = useTheme();
   return (
     <Text wrap="truncate-end">
@@ -14,7 +14,7 @@ export function OutputLine({ row }: { row: OutputRow }) {
               bold={span.bold}
               dimColor={span.dim}
               italic={span.italic}
-              underline={span.underline}
+              underline={highlight || span.underline}
               strikethrough={span.strike}
             >
               {terminalText(span.text)}

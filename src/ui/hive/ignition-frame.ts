@@ -8,10 +8,9 @@ export interface Span { text: string; style: number }
 export interface IgnitionCells { columns: number; rows: number; chars: string[][]; styles: Int16Array }
 export const HIVE_TITLE = `ROAST HIVE v${VERSION}`;
 export const HIVE_SUBTITLE = `H   I   V   E  v${VERSION}`;
-export const IGNITION_MS = 1300;
-/** Queen ignites first; the wave crosses the hive in 600ms, settles at 1000ms, then holds for 300ms. */
-const WAVE_START = 60, WAVE_SPAN = 600, HEAT = 180, COOL = 160, TITLE_AT = 800, FACTS_AT = 920;
+const WAVE_START = 40, WAVE_SPAN = 420, HEAT = 140, COOL = 120, TITLE_AT = 480, FACTS_AT = 640;
 export const SETTLED_MS = WAVE_START + WAVE_SPAN + HEAT + COOL;
+export const IGNITION_MS = SETTLED_MS + 120;
 export function ignitionPalette(theme: Theme) {
   return [
     { color: theme.border, dim: true, bold: false },
@@ -52,7 +51,7 @@ export function ignitionCells(geometry: ReturnType<typeof hiveGeometry>, time: n
     let x = start;
     for (const part of graphemes(line)) {
       const ch = part.text;
-      const col = x - start, appeared = 300 + 500 * col / Math.max(1, width - 1);
+      const col = x - start, appeared = 140 + (TITLE_AT-140) * col / Math.max(1, width - 1);
       if (!reveal || time >= appeared) put(x, y, ch, reveal ? time - appeared < 60 ? 1 : 6 + Math.min(7, Math.floor(col * 8 / width)) : tier === 'line' ? Math.abs(col - time / SETTLED_MS * width) < 2 ? 1 : 6 + Math.min(7, Math.floor(col * 8 / width)) : style);
       // Wide facts consume two columns; the empty trailing cell keeps the
       // physical width fixed when the row is painted.
@@ -60,7 +59,7 @@ export function ignitionCells(geometry: ReturnType<typeof hiveGeometry>, time: n
       x += displayWidth(ch);
     }
   };
-  if (tier === 'line' || tier === 'tiny') text(tier === 'tiny' ? 'ROAST' : HIVE_TITLE, Math.floor(rows / 2), 6 + Math.min(7, Math.floor(time / 120)), false, columns);
+  if (tier === 'line' || tier === 'tiny') text(tier === 'tiny' ? 'ROAST' : HIVE_TITLE, Math.floor(rows / 2), 6 + Math.min(7, Math.floor(time / SETTLED_MS * 8)), false, columns);
   else {
     logo.forEach((line, row) => text(line, block.y + row, 6, true, block.w, block.x));
     if (time >= TITLE_AT) {

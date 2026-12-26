@@ -40,7 +40,7 @@ describe('real Ink Hive mouse control', () => {
       f.store.setMeta({
         swarm: [
           root,
-          { ...root, id: 'w1', taskId: 't1', role: 'worker', depth: 1, parentId: 'main', state: 'done', brief: 'long task '.repeat(20) },
+          { ...root, id: 'w1', taskId: 't1', role: 'worker', depth: 1, parentId: 'main', state: 'running', brief: 'long task '.repeat(20) },
         ],
       });
       f.store.addNotice('w1', 'worker output');
@@ -55,7 +55,7 @@ describe('real Ink Hive mouse control', () => {
       expect(f.tty.frame()).toContain('worker output');
       await f.send(press(2, y, 2));
       expect(f.tty.frame()).toContain('w1 · worker');
-      expect(f.tty.frame()).toContain('暂停或继续');
+      expect(f.tty.frame()).toContain('暂停执行');
       await f.send('\x1b');
       await f.send(press(2, y));
       await f.send(' ');
@@ -157,10 +157,11 @@ describe('real Ink Hive mouse control', () => {
     const f = await deckFixture();
     try {
       f.controller.runCommand('/strategy');
-      await tick();
-      await f.send(press(3, 5));
+      await vi.waitFor(()=>expect(f.tty.frame()).toContain('fanout'));
+      const y=f.tty.frame().split('\n').findIndex(row=>row.includes('fanout'));
+      await f.send(press(3, y));
       expect(f.store.getState().meta.overlay).toBe('strategy');
-      await f.send(press(3, 5));
+      await f.send(press(3, y));
       expect(f.tty.frame()).toContain('并行数');
       await f.send('\r');
       expect(f.store.getState().meta.overlay).toBeNull();
@@ -210,7 +211,7 @@ describe('real Ink Hive mouse control', () => {
       const y = f.tty
         .frame()
         .split('\n')
-        .findIndex((line) => line.includes('4 拒绝 (Esc)'));
+        .findIndex((line) => line.includes('拒绝 (Esc)'));
       expect(y).toBeGreaterThan(0);
       await f.send(press(3, y));
       expect(await response).toEqual({ kind: 'permission', decision: 'deny' });

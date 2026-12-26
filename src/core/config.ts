@@ -134,6 +134,15 @@ export const ConfigSchema = z.object({
       /** 写入型子 agent 在 git 仓库中使用独立 worktree（false 则全部共享工作区，靠租约协调） */
       worktrees: z.boolean().optional(),
     })
+    .transform((swarm) => {
+      // A higher-priority "auto" must also clear a lower-priority route and effort.
+      for (const role of Object.keys(swarm.models ?? {}) as (keyof NonNullable<typeof swarm.models>)[]) {
+        if (swarm.models?.[role] !== 'auto') continue;
+        delete swarm.models[role];
+        if (swarm.efforts) delete swarm.efforts[role];
+      }
+      return swarm;
+    })
     .default({}),
   /** 界面偏好 */
   webSearch: z

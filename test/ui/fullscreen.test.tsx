@@ -124,6 +124,60 @@ async function frameContains(tty: Terminal, text: string) {
 }
 
 describe('fullscreen workspace in real Ink', () => {
+  it('searches rendered output, holds the found position while new text arrives and restores the draft', async () => {
+    const { tty, stdin, store, draft } = workspace(80, 21);
+    await frameContains(tty, '输入消息');
+    stdin.write('🌱草稿');
+    await frameContains(tty, '🌱草稿');
+    store.addNotice('main', Array.from({ length: 72 }, (_, i) => (i === 12 ? '早期标记 🌿' : 'later-' + i)).join('\n'));
+    await frameContains(tty, 'later-71');
+    stdin.write('\x06');
+    await frameContains(tty, '查找输出');
+    stdin.write('标记');
+    await frameContains(tty, '早期标记');
+    stdin.write('\r');
+    await frameContains(tty, 'later-11');
+    store.addNotice('main', '新到末尾');
+    await tick();
+    expect(tty.frames().at(-1)).toContain('早期标记');
+    expect(tty.frames().at(-1)).not.toContain('新到末尾');
+    stdin.write('\x1b');
+    await frameContains(tty, '新到末尾');
+    expect(draft.state?.lines).toEqual(['🌱草稿']);
+    fits(tty);
+  });
+  it('finds a local command by multiple terms without sending or erasing text', async () => {
+    const { tty, stdin, draft, store } = workspace(62, 15);
+    const submit = vi.spyOn(controller, 'submit');
+    await frameContains(tty, '输入消息');
+    stdin.write('未发送');
+    await frameContains(tty, '未发送');
+    stdin.write('\x10');
+    await frameContains(tty, '命令面板');
+    stdin.write('motion 动效');
+    await frameContains(tty, '1/1');
+    stdin.write('\r');
+    await frameContains(tty, '界面与动效 · 预览');
+    stdin.write('\x1b[C');
+    await frameContains(tty, '保存更改');
+    expect(store.getState().meta.preview?.theme).toBe('daylight');
+    stdin.write('\x1b');
+    await frameContains(tty, '未发送');
+    expect(store.getState().meta.preview).toBeUndefined();
+    expect(session.config.ui?.theme).toBeUndefined();
+    expect(draft.state?.lines).toEqual(['未发送']);
+    expect(submit).not.toHaveBeenCalled();
+    fits(tty);
+  });
+  it('opens the palette even during the startup animation', async () => {
+    session.config.ui = { motion: 'full' };
+    const { tty, stdin } = workspace(80, 23, true);
+    await tick();
+    stdin.write('\x10');
+    await frameContains(tty, '命令面板');
+    stdin.write('\x10');
+    await frameContains(tty, '输入消息');
+  });
   it('clicks the shared chat key bar, preserves expanded input and keeps generic help', async () => {
     const { tty, stdin, draft, store } = workspace(120, 40);
     const submit = vi.spyOn(controller, 'submit').mockImplementation(() => {});
@@ -511,9 +565,15 @@ describe('fullscreen workspace in real Ink', () => {
     expect(clearsAreSynchronized(tty.chunks)).toBe(true);
     const handoff = tty.chunks.map((chunk) => chunk.includes('\x1b[2J')).lastIndexOf(true);
     expect(handoff).toBeGreaterThan(-1);
-    for (const frame of tty.chunks.slice(handoff + 1).map((chunk) => stripVTControlCharacters(chunk).trimEnd()).filter(Boolean)) {
+    for (const frame of tty.chunks
+      .slice(handoff + 1)
+      .map((chunk) => stripVTControlCharacters(chunk).trimEnd())
+      .filter(Boolean)) {
       expect(frame.split('\n').length, frame).toBeLessThan(tty.rows);
-      expect(frame.split('\n').every((line) => displayWidth(line) <= tty.columns), frame).toBe(true);
+      expect(
+        frame.split('\n').every((line) => displayWidth(line) <= tty.columns),
+        frame,
+      ).toBe(true);
     }
     await tick(300);
     const frames = tty.frames().length;

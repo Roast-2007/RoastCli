@@ -26,6 +26,8 @@ import { initPrompt, initTarget } from './init-prompt.js';
 import { assistantAnswers, renderTranscriptMarkdown, writeTranscript } from '../session/export-markdown.js';
 import { writeClipboardText } from '../core/clipboard.js';
 import { agentLabel } from '../swarm/types.js';
+import { terminalText } from '../core/terminal-text.js';
+import { linkReadAccess } from '../link/journal.js';
 
 export interface CommandContext {
   session: Session;
@@ -49,6 +51,8 @@ export interface SlashCommand extends CommandInfo {
 export const KEYS_HELP = [
   '快捷键：',
   '  Enter 发送 · Shift+Enter / Ctrl+J / 行尾 \\ 换行 · ↑↓ 选择 · Tab 补全 · Ctrl+R 搜索历史',
+  '  Ctrl+P 命令面板 · Ctrl+F 查找输出 · /hive 蜂群设置 · /ui 界面与动效',
+  '  直接输入搜索 · Tab 或 ↑↓ 选择 · Enter 确认 · Esc 返回',
   '  Alt+V / Ctrl+V 附加剪贴板图片 · 拖入图片文件也会成为附件',
   '  ? / F1 帮助 · Esc 中断（空闲时连按两次：回退菜单）· Ctrl+C 中断 / 退出',
   '  Shift+Tab 切换权限模式 · 双击工具 / Ctrl+O 工具详情 · ←→ 切换 · Esc/Ctrl+O 关闭 · Ctrl+G Deck / Chat',
@@ -89,7 +93,7 @@ export function appendMemory(cwd: string, note: string): string {
   return file;
 }
 
-/** /swarm [模板] <目标>：按策略模板生成给 Queen 的指令并发送；不带参数时列出模板 */
+/** /hive opens the settings hub. Supplying a goal still dispatches the mission directly. */
 function swarm(ctx: CommandContext, args: string): void {
   const roleModels: string[] = [];
   args = args
@@ -100,23 +104,30 @@ function swarm(ctx: CommandContext, args: string): void {
     .trim();
   if (roleModels.length) ctx.session.configureSwarmModels?.(parseRoleModels(roleModels));
   if (args === 'models' && ctx.openOverlay) return ctx.openOverlay('hive-models');
+  if (!args && ctx.openOverlay) {
+    ctx.openWorkspace?.('hive');
+    ctx.store.setMeta({ strategyStep: undefined });
+    return ctx.openOverlay('swarm');
+  }
   const cwd = ctx.session.log.header.cwd;
   const templates = loadStrategies(cwd, roastHome(), { trusted: isProjectTrusted(cwd) });
   if (!args) return ctx.openWorkspace ? ctx.openWorkspace('hive') : say(ctx, describeStrategies(templates));
   const [first = '', ...rest] = args.split(/\s+/);
   const explicit = templates.has(first);
-  const name = explicit ? first : (ctx.store.getState().meta.strategy ?? ctx.session.config.swarm.strategy ?? DEFAULT_STRATEGY);
-  let n = ctx.store.getState().meta.n ?? ctx.session.config.swarm.n;
+  const meta = ctx.store.getState().meta;
+  const name = explicit ? first : (meta.strategy ?? ctx.session.config.swarm.strategy ?? DEFAULT_STRATEGY);
+  let n = (explicit && name !== meta.strategy ? templates.get(name)?.n : undefined) ?? meta.n ?? ctx.session.config.swarm.n;
   if (explicit && /^\d+$/.test(rest[0] ?? '')) n = Number(rest.shift());
   const goal = explicit ? rest.join(' ') : args;
+  const mission = missionInput(templates, goal, name, n);
   if (!goal) {
-    ctx.store.setMeta({ strategy: name, ...(n !== undefined ? { n } : {}) });
+    setStrategy(ctx.store, name, mission.n, strategyUsesN(mission.strategy));
     ctx.openWorkspace?.('hive');
     return;
   }
   if (!ctx.send) return say(ctx, '当前界面不支持直接发起蜂群任务', 'warn');
   ctx.openWorkspace?.('hive');
-  ctx.send(missionInput(templates, goal, name, n));
+  ctx.send(mission);
 }
 
 async function rewind(ctx: CommandContext, arg: string): Promise<void> {
@@ -168,6 +179,11 @@ export const COMMANDS: SlashCommand[] = [
         result.ok ? 'info' : 'warn',
       );
     },
+  },
+  {
+    name: 'ui',
+    description: '预览和保存界面、动画、按键提示与鼠标偏好',
+    run: (ctx) => ctx.openOverlay ? ctx.openOverlay('ui') : say(ctx, '在交互终端中使用 /ui 设置界面偏好'),
   },
   {
     name: 'mouse',
@@ -360,7 +376,7 @@ export const COMMANDS: SlashCommand[] = [
   {
     name: 'hive',
     aliases: ['swarm'],
-    description: '进入指挥台或发起任务；models 配置角色模型',
+    description: '打开蜂群设置，配置策略、角色模型与成员，或直接发起任务',
     args: '[策略] [n] [目标]|models',
     run: swarm,
   },
@@ -408,6 +424,37 @@ export const COMMANDS: SlashCommand[] = [
               )
               .join('\n'),
           ),
+  },
+  {
+    name: 'link',
+    description: '查看外部成员、消息和任务',
+    args: '[peers | inbox | tasks]',
+    run(ctx, args) {
+      const link = ctx.session.link;
+      if (!args && link && ctx.openOverlay) return ctx.openOverlay('link');
+      if (!link) return say(ctx, '启动时用 roast --link <名字> 加入项目房间。外部工具可连接 roast link serve --name <名字>。');
+      const access = linkReadAccess(link.journal, ctx.session.permissions);
+      const lines = [`Hive Link · ${link.journal.room} · @${link.name}`];
+      if (args === 'tasks') {
+        access.requireRead('hive_tasks');
+        for (const t of link.state().tasks.values()) {
+          if (access.task(t)) lines.push(`${t.id} · ${t.state} · @${t.owner ?? t.to} · ${t.goal}`);
+        }
+      } else if (args === 'inbox') {
+        access.requireRead('hive_inbox');
+        for (const e of link.state().events
+          .filter((e) => e.type === 'message' && e.from !== link.name && (e.to === link.name || e.to === '*') && access.event(e, true))
+          .slice(-20))
+          if (e.type === 'message') lines.push(`#${e.seq} @${e.from} · ${e.text}`);
+      } else {
+        access.requireRead('hive_peers');
+        for (const p of link.peers()) {
+          if (access.allows('hive_peers', p.name)) lines.push(`@${p.name} · ${p.harness}  ${p.capabilities.join(' ')}`);
+        }
+        lines.push('/link inbox 查看消息 · /link tasks 查看任务');
+      }
+      say(ctx, terminalText(lines.join('\n')));
+    },
   },
   {
     name: 'board',

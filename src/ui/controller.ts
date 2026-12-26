@@ -16,6 +16,9 @@ import { loadStrategies, missionInput, DEFAULT_STRATEGY, DEFAULT_N } from '../sw
 import { isProjectTrusted, roastHome } from '../core/config.js';
 import { agentInstruction } from './hive/focus.js';
 import { ctrlC, type InterruptAction } from './hive/interrupt.js';
+import { terminalText } from '../core/terminal-text.js';
+import { truncateDisplay } from '../core/text-width.js';
+import { linkReadAccess } from '../link/journal.js';
 
 const TIMELINE_MAX = 50;
 
@@ -24,6 +27,7 @@ export interface UiController {
   interrupt(): void;
   ctrlC(draft: string): InterruptAction;
   notify(text: string, tone?: 'info' | 'warn'): void;
+  toast(text: string, tone?: 'info' | 'success' | 'warn', duration?: number): void;
   respond(req: InteractionRequest, response: InteractionResponse): void;
   /** 审批卡已显示：帮我审批的倒计时从此开始 */
   showInteraction(id: string): void;
@@ -77,6 +81,7 @@ export function createUiController(
     for (const agent of session.swarm.tree()) agents.set(agent.id, agent);
     return [...agents.values()].map((agent) => ({
       ...agent,
+      ...(agent.id === 'main' && session.loop.paused ? {state:'paused' as const} : {}),
       children: [...agents.values()].filter((child) => child.parentId === agent.id).map((child) => child.id),
     }));
   };
@@ -99,6 +104,34 @@ export function createUiController(
     toast(text, tone, 6000);
   };
   for (const warning of session.startupWarnings) notify(warning, 'warn');
+  if (session.link) {
+    const link = session.link;
+    const stop = new AbortController();
+    offs.push(() => stop.abort());
+    notify(`Hive Link · ${link.journal.room} · @${link.name} · /link`);
+    // Show a bounded UI notification only. Peer text must not become a user turn.
+    void (async () => {
+      const access = () => linkReadAccess(link.journal, session.permissions);
+      if (!access().allows('hive_inbox')) return;
+      let after = link.state().events.length;
+      while (!stop.signal.aborted) {
+        const next = await link.timeline({ after, wait: 30, inbox: true }, stop.signal);
+        after = next.cursor;
+        if (stop.signal.aborted) break;
+        const current = access();
+        if (!current.allows('hive_inbox')) break;
+        const { events } = link.state();
+        const last = next.events.reverse().find((e) => current.event(events[e.seq - 1]!, true));
+        if (!last) continue;
+        const detail = last.type === 'message' ? last.text : last.type === 'task' ? last.task.id + ' · ' + last.task.state : '';
+        const text = truncateDisplay(terminalText(`Link @${last.from} · ${detail}`).replace(/\s+/g, ' '), 120);
+        store.setMeta((m) => ({ signals: [...(m.signals ?? []).filter((s) => !s.text.startsWith('Link @')), { text, tone: 'info' }] }));
+        toast(text);
+      }
+    })().catch(() => {
+      if (!stop.signal.aborted) notify('Hive Link 已断开，请检查项目信任和房间状态', 'warn');
+    });
+  }
 
   store.setMeta({
     mode: session.permissions.mode,
@@ -389,6 +422,7 @@ export function createUiController(
       return result.action;
     },
     notify,
+    toast,
     respond(req, response) {
       if (session.broker.respond(req.id, response)) toast('已提交回答', 'success');
     },

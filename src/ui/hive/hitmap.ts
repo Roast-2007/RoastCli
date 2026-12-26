@@ -157,9 +157,14 @@ export function deckRegions(layout: ReturnType<typeof deckLayout>, model: HitMod
       );
     }
     missionTabs(
-      Math.max(0, visible.metrics.width - 2 - displayWidth(tabMemberSuffix(visible.metrics.width - 2, model.tab, model.memberLabel))),
+      Math.max(
+        0,
+        visible.metrics.width - 2 - displayWidth(tabMemberSuffix(visible.metrics.width - 2, model.tab, model.memberLabel, model.offset)),
+      ),
       model.tab,
       !layout.signals && !layout.narrow,
+      false,
+      layout.narrow,
     ).forEach((item) =>
       add(visible.x + 2 + item.x, layout.header + visible.metrics.titleRow, item.width, 1, { kind: 'tab', index: item.tab }),
     );

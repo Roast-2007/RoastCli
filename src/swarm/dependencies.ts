@@ -1,5 +1,5 @@
 import { constants, existsSync } from 'node:fs';
-import { cp, copyFile, lstat, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, cp, lstat, readFile, readlink, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { canonicalPath, isPathInside, isUncPath } from '../core/paths.js';
 
@@ -32,8 +32,16 @@ async function localPath(file: string): Promise<string> {
 }
 
 /** 依赖按文件复制（支持时使用 copy-on-write），不共享可写 inode；内部 pnpm 链接映射到副本。 */
-export async function copyDependencies(source: string, target: string, repoRoot: string, worktreeRoot: string): Promise<void> {
+export async function copyDependencies(
+  source: string,
+  target: string,
+  repoRoot: string,
+  worktreeRoot: string,
+  checkRead?: (file: string, viaLink?: string) => void,
+): Promise<void> {
+  checkRead?.(source);
   const root = await localPath(source);
+  if (root !== source) checkRead?.(root, source);
   const repoMapping = { source: canonicalPath(repoRoot), target: worktreeRoot };
 
   async function copyTree(from: string, to: string, parents: Mapping[]): Promise<void> {
@@ -43,8 +51,11 @@ export async function copyDependencies(source: string, target: string, repoRoot:
       recursive: true,
       mode: constants.COPYFILE_FICLONE,
       filter: async (file, destination) => {
+        checkRead?.(file);
         if (!(await lstat(file)).isSymbolicLink()) return true;
-        links.push({ target: await localPath(file), destination });
+        const resolved = await localPath(file);
+        checkRead?.(resolved, file);
+        links.push({ target: resolved, destination });
         return false;
       },
     });

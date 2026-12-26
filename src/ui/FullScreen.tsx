@@ -2,14 +2,14 @@ import { KeyBar, keyHints } from './components/KeyBar.js';
 import type { InputActions } from './input/InputBox.js';
 import type { ApprovalActions } from './components/InteractionCard.js';
 import { useViewport } from './viewport.js';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import path from 'node:path';
 import { Box, Text, useApp, useInput, useStdin } from 'ink';
 import type { AppProps } from './App.js';
 import { createUiStore } from './store/store.js';
 import { createUiController } from './controller.js';
-import { ThemeContext, pickTheme, useTheme } from './theme.js';
-import { TerminalContext, terminalPreferences, useTerminal } from './terminal.js';
+import { ThemeContext, useTheme } from './theme.js';
+import { TerminalContext, useAppearance, useTerminal } from './terminal.js';
 import { fullscreenLayout } from './layout.js';
 import { createOutputRows, outputPadding } from './output-rows.js';
 import { OutputLine } from './components/OutputLine.js';
@@ -45,11 +45,7 @@ export function FullScreen(props: AppProps) {
   );
   useEffect(() => (props.controller ? undefined : () => controller.dispose()), [controller, props.controller]);
   const ui = useSyncExternalStore(store.subscribe, store.getState);
-  const theme = pickTheme(process.env, ui.meta.theme ?? props.session.config.ui?.theme);
-  const terminal = useMemo(
-    () => terminalPreferences(process.env, { ...props.session.config.ui, mouse: ui.meta.mouse ?? props.session.config.ui?.mouse }),
-    [props.session, ui.meta.mouse],
-  );
+  const { theme, terminal } = useAppearance(props.session.config.ui, ui.meta);
   return (
     <ThemeContext.Provider value={theme}>
       <TerminalContext.Provider value={terminal}>
@@ -136,8 +132,10 @@ function Workspace({
   const count = Math.max(1, layout.body),
     scroll = useScroll(transcriptRows.length, count);
   const start = reading ? scroll.start : scroll.max;
+  const [hit, setHit] = useState<(typeof transcriptRows)[number]>();
   const ready = !splash && !card && !meta.overlay;
   const leaveReading = () => {
+    setHit(undefined);
     readingRef.current = false;
     setReading(false);
   };
@@ -229,6 +227,8 @@ function Workspace({
       }
       if (key.tab && key.shift) return controller.cycleMode();
       if (key.ctrl && input === 'g') return onMissionControl?.();
+      if (key.ctrl && input === 'p' && !detailRef.current) return store.setMeta({ overlay: 'palette' });
+      if (key.ctrl && input === 'f' && !detailRef.current) return store.setMeta({ overlay: 'find' });
       if (key.ctrl && input === 't') return toggleThoughts();
       if (key.ctrl && input === 'o') {
         if (detailRef.current) closeDetail();
@@ -282,6 +282,8 @@ function Workspace({
     if (card) {
       if (action.startsWith('approve:')) approvalActions.current?.choose(Number(action.slice(8)));
       else if (action === 'approval-next') approvalActions.current?.next();
+      else if (action === 'answer') approvalActions.current?.confirm();
+      else if (action === 'skip') approvalActions.current?.skip();
       return;
     }
     if (action === 'submit') inputActions.current?.enter();
@@ -289,6 +291,8 @@ function Workspace({
     if (action === 'commands' || action === 'mention') inputActions.current?.insert(action === 'commands' ? '/' : '@');
     if (action === 'switch') onMissionControl?.();
     if (action === 'help') store.setMeta({ overlay: 'help' });
+    if (action === 'palette') store.setMeta({ overlay: 'palette' });
+    if (action === 'find') store.setMeta({ overlay: 'find' });
     if (action === 'interrupt') controller.interrupt();
     if (action === 'tool-scroll') toolScroll.current?.();
     if (action === 'tool-previous') toolActions.current?.previous();
@@ -307,6 +311,7 @@ function Workspace({
   if (splash)
     return (
       <Ignition
+        onShortcut={(overlay) => store.setMeta({ overlay })}
         session={session}
         height={layout.height}
         columns={columns}
@@ -334,16 +339,28 @@ function Workspace({
           </Text>
         </Box>
       ) : null}
-      {meta.overlay && !card ? (
-        <Overlay
-          key={meta.overlay}
-          kind={meta.overlay}
-          session={session}
-          store={store}
-          controller={controller}
-          height={layout.height - layout.header - layout.status}
-        />
-      ) : (
+      <Activity mode={card ? 'hidden' : 'visible'}>
+        {meta.overlay ? (
+          <Overlay
+            key={meta.overlay}
+            kind={meta.overlay}
+            find={{
+              target: '当前对话',
+              rows: transcriptRows,
+              jump: (index) => {
+                setHit(transcriptRows[index]);
+                scroll.move(index - Math.floor(count / 2));
+                read();
+              },
+            }}
+            session={session}
+            store={store}
+            controller={controller}
+            height={layout.height - layout.header - layout.status}
+          />
+        ) : null}
+      </Activity>
+      {!meta.overlay || card ? (
         <>
           <Box height={layout.body} flexShrink={0} flexDirection="column" overflow="hidden" paddingX={padding}>
             {detail && !card ? (
@@ -357,7 +374,7 @@ function Workspace({
                 active={ready}
               />
             ) : transcriptRows.length ? (
-              transcriptRows.slice(start, start + count).map((row, index) => <OutputLine key={index} row={row} />)
+              transcriptRows.slice(start, start + count).map((row, index) => <OutputLine key={index} row={row} highlight={row === hit} />)
             ) : (
               <Welcome height={layout.body} columns={width} warnings={session.startupWarnings} />
             )}
@@ -426,7 +443,7 @@ function Workspace({
           </Box>
           {layout.keybar ? <KeyBar items={hintItems} columns={columns} onAction={runHint} /> : null}
         </>
-      )}
+      ) : null}
       {layout.status ? (
         <StatusLine
           onMode={() => controller.cycleMode()}
@@ -451,17 +468,35 @@ function Workspace({
 
 function Welcome({ height, columns, warnings }: { height: number; columns: number; warnings: string[] }) {
   const theme = useTheme();
+  const { hints } = useTerminal();
   const logo = height >= 12 && columns >= 34 ? ROAST_LOGO : ['R O A S T'];
+  const guide = [
+    ['Ctrl+P', '搜索命令、设置与工具'],
+    ['/hive', '选择协作策略和角色模型'],
+    ['/link', '查看互联房间、接力与 Arena'],
+  ] as const;
   return (
     <Box height={height} flexDirection="column" justifyContent="center" overflow="hidden">
       {!warnings.length
         ? logo.map((line, index) => (
-            <Text key={index} dimColor wrap="truncate-end">
+            <Text key={index} color={index < logo.length / 2 ? theme.accent : theme.accent2} bold wrap="truncate-end">
               {truncateDisplay(line, columns)}
             </Text>
           ))
         : null}
-      {warnings.slice(0, Math.max(0, height - logo.length - 2)).map((warning, index) => (
+      {!warnings.length && hints === 'full' && columns >= 22 && height >= logo.length + 3 ? (
+        <Box marginTop={1} flexDirection="column">
+          {guide.slice(0, height - logo.length - 1).map(([key, label]) => (
+            <Text key={key} wrap="truncate-end">
+              <Text bold color={theme.accent}>
+                {key.padEnd(9)}
+              </Text>
+              <Text color={theme.muted}>{label}</Text>
+            </Text>
+          ))}
+        </Box>
+      ) : null}
+      {warnings.slice(0, height).map((warning, index) => (
         <Text key={index} color={theme.warn} wrap="truncate-end">
           {terminalText(warning)}
         </Text>

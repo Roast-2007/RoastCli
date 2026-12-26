@@ -22,12 +22,12 @@ import { InputBox } from './input/InputBox.js';
 import { FileIndex } from './input/files.js';
 import { loadHistory } from './input/history.js';
 import { COMMANDS, skillCommands, mcpPromptCommands } from './commands.js';
-import { pickTheme, ThemeContext, useTheme } from './theme.js';
+import { ThemeContext, useTheme } from './theme.js';
 import { createEditor, editorReducer, textOf, type EditorState } from './input/editor.js';
 import { readClipboardImage } from '../core/clipboard.js';
 import { QueueLine } from './hive/QueueLine.js';
 import { inlineLayout } from './layout.js';
-import { TerminalContext, terminalPreferences, useGlyphs } from './terminal.js';
+import { TerminalContext, useAppearance, useGlyphs } from './terminal.js';
 import { Overlay } from './components/Overlay.js';
 import { terminalText } from '../core/terminal-text.js';
 import { FullScreen } from './FullScreen.js';
@@ -161,6 +161,7 @@ function useShellKeys(opts: {
   onDetailEscape?: () => void;
   onMissionControl?: () => void;
   onHelp(): void;
+  onPalette(): void;
 }) {
   const lastEsc = useRef(0);
   const { stdin } = useStdin();
@@ -177,6 +178,8 @@ function useShellKeys(opts: {
   useInput(
     (ch, key) => {
       const { controller } = opts;
+      if (key.eventType === 'release') return;
+      if (key.ctrl && ch === 'p' && !opts.onDetailEscape) return opts.onPalette();
       if (key.tab && key.shift) return controller.cycleMode();
       if (key.escape) {
         if (opts.onDetailEscape) return opts.onDetailEscape();
@@ -220,8 +223,7 @@ function Shell({
   const ui = useSyncExternalStore(store.subscribe, store.getState);
   const view = ui.agents['main']!;
   const meta = ui.meta;
-  const theme = pickTheme(process.env, meta.theme ?? session.config.ui?.theme);
-  const terminal = useMemo(() => terminalPreferences(process.env, session.config.ui), [session]);
+  const { theme, terminal } = useAppearance(session.config.ui, meta);
   const files = useMemo(() => new FileIndex(cwd), [cwd]);
   const history = useMemo(() => loadHistory(cwd), [cwd]);
   const [now, setNow] = useState(Date.now());
@@ -245,6 +247,7 @@ function Shell({
       }
     },
     active: card === undefined && meta.overlay === null,
+    onPalette: () => store.setMeta({ overlay: 'palette' }),
     onToggleDetail: () => {
       if (!detail) setDetailCall(latestTool(view)?.callId);
       setDetail((d) => !d);

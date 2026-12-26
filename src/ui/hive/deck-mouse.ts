@@ -28,7 +28,7 @@ export function createDeckMouse() {
         approval &&
         !(
           (target.kind === 'signal' && target.type === 'approval') ||
-          (target.kind === 'hint' && (target.action.startsWith('approve:') || target.action === 'approval-next'))
+          (target.kind === 'hint' && (target.action.startsWith('approve:') || ['approval-next', 'answer', 'skip'].includes(target.action)))
         )
       )
         continue;

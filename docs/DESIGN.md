@@ -289,7 +289,7 @@ interface ContextState {
 | `plan-view.ts`、`PlanZoom.tsx`、`ZoomPane.tsx` | 计划 / 待办预换行、独立详情导航、共享整宽渲染 |
 | `focus.ts` | 四焦点循环和成员指示解析 |
 | `diffs.ts`、`usage.ts`、`lines.ts` | 改动缓存、任务费用聚合和输出行投影 |
-| `Ignition.tsx`、`honeycomb.ts`、`wordmark.ts`、`ignition-frame.ts`、`ignition-paint.ts` | 1300ms 全窗口蜂巢、几何缓存、精确字标、逐格帧与直写差分绘制 |
+| `Ignition.tsx`、`honeycomb.ts`、`wordmark.ts`、`ignition-frame.ts`、`ignition-paint.ts` | 840ms 全窗口蜂巢、几何缓存、精确字标、逐格帧与直写差分绘制 |
 | `hitmap.ts`、`deck-mouse.ts`、`AgentMenu.tsx`、`tabs.ts` | 共享布局命中、指针路由、成员菜单和页签几何 |
 | `Guides.tsx`、`DeckHelp.tsx`、`components/KeyBar.tsx` | 空状态、专属帮助和 Deck / Chat 共用的可点击键位提示 |
 | `status.ts`、`interrupt.ts`、`QueueLine.tsx` | 统一状态栏、Ctrl+C 状态机与排队条 |
@@ -329,6 +329,11 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 
 ### 输入
 
+- `Ctrl+P` 打开本地导航面板。只列出可进入的页面和工作面，不会把搜索文字传给命令执行器。`Ctrl+F` 从当前排版的 `OutputRow` 生成索引，选中结果后进入 Chat 阅读模式或 Deck 成员全屏输出。搜索关闭后由原来的滚动控制器继续跟随。
+- 设置、成员、供应商和 Link 使用同一个 `SelectPanel`。按稳定 ID 保持焦点，渲染和点击命中共享可见起点与行高。高度允许时用第二行说明每个选项。`menu-search.ts` 优先匹配名称，再匹配说明。非前缀的斜杠命令候选需要先补全再执行。
+- `/hive` 以页栈组织策略、并行数、成员和角色模型。方向键只改变待选值，确认后才应用。提问或审批出现时，React Activity 暂停底层面板的事件处理并保留草稿。普通问题的数字输入始终交给编辑器。
+- `/ui` 将待保存的外观修改保存在 `UiMeta.preview`。`useAppearance` 仅在对应面板展示时将其覆盖到当前偏好，取消即清除。保存时只合并实际变动的字段，保留未知配置与环境变量优先级。
+
 - `input/editor.ts` 是纯 reducer，按 grapheme 移动和删除（宽度计算在 `core/text-width.ts`，使用 `Intl.Segmenter`），支持 CJK、组合字符和 emoji 序列。`layout.ts` 的 `editorViewport` 负责软换行，视窗跟随光标。
 - `input/cursor.ts` 把终端光标放到插入点，让输入法候选框跟随。
 - `input/files.ts` 为 `@` 补全提供文件列表（tinyglobby，最多 2 万个文件），用自己实现的子序列打分做模糊匹配。
@@ -339,12 +344,12 @@ Deck 输出页使用 paneMetrics 内宽生成 compact OutputRow，绘制、滚�
 ### 主题与动画
 
 - `theme.tsx` 定义语义色（accent、muted、success、warn、danger、diffAdd、diffDel 等）和四套主题。默认主题是 aurora，主色为 `#22d3ee → #3ddbd9 → #a78bfa` 渐变；ember 为 `#ff4e1a → #ff7a18 → #ffb347`。真彩色不可用时降级到 256 色或 16 色；`NO_COLOR`、`FORCE_COLOR=0` 或 `TERM=dumb` 时使用 mono。
-- `components/useSpinner.ts` 让所有旋转动画共用一个 80 毫秒的计时器，没有订阅者时停止。`motion.ts` 处理面板的颜色过渡。`hive/Ignition.tsx` 取代 Startup，ASCII 蜂巢铺满视口，从蜂王格向外点火，字标逐列显示，从首帧写入完成后持续 1300 毫秒再进入工作面；帧时间与结束判定使用同一个时钟，不在首帧之前启动结束倒计时。按键或鼠标左键按下可跳过并传递可打印字符；忽略 kitty release、滚轮、鼠标释放和终端回复。reduced motion、TERM=dumb 或有初始任务时跳过，尺寸不足时降级为单行或 ROAST。
+- `components/useSpinner.ts` 让所有旋转动画共用一个 80 毫秒的计时器，没有订阅者时停止。`motion.ts` 用共享的 32 毫秒时钟驱动焦点、边框与选项颜色过渡，最后一个过渡完成或卸载后停止。`hive/Ignition.tsx` 取代 Startup，ASCII 蜂巢铺满视口，从蜂王格向外点火，字标逐列显示，从首帧写入完成后持续 840 毫秒再进入工作面。帧时间与结束判定使用同一个时钟，不在首帧之前启动结束倒计时。按键或鼠标左键按下可跳过并传递可打印字符；忽略 kitty release、滚轮、鼠标释放和终端回复。reduced motion、TERM=dumb 或有初始任务时跳过，尺寸不足时降级为单行或 ROAST。
 - `terminal-capabilities.ts` 在第一次 Ink `render()` 前探测 kitty 键盘协议，结果在进程内缓存，信任、供应商配置与工作面三个入口都显式选择 enabled / disabled，不再使用 Ink 的 auto 查询。stdin / stdout 均为 TTY 且 TERM 非 dumb 时，先把 stdin 切到 raw 模式、安装独占的回复监听，再写 `CSI ? u` 和作为结束哨兵的 DA1 `CSI c`；DA1 回复到达或 225ms 超时后移除监听，消费查询回复，把其余字节原样 unshift 回 stdin，恢复原 raw 状态后交给 Ink。支持分块回复和启动瞬间的用户输入，查询期间不会发生 cooked 回显。Windows 使用与 Ink 相同的 Node raw TTY 输入通道，读到 kitty 回复才启用；不能开启 raw 模式时不发查询，未回复则保持关闭。`terminal-replies.ts` 识别带或不带 ESC 的完整 kitty 标志、DA1/DA2、DECRPM、CPR、焦点和 OSC 回复，在动画与 InputBox 中再次过滤，防止迟到回复跳过动画或污染草稿。
 - 启动动画不经过 React / Ink 绘制：组件渲染 null，Ink 在动画期间不写任何输出；layout effect 按 16ms 节拍（Windows 计时器一个 tick，约 60fps）计算整帧，`ignition-paint.ts` 只把变化的格子写成光标定位 + SGR，每帧一次写入并包在同步输出（DEC 2026）中，stdout 有积压时跳过该帧。颜色按 `getColorDepth` 降级到 256 / 16 色，与 chalk 的换算一致；NO_COLOR 等只保留粗体与暗色。逐 span 生成 React 元素再经 Ink 布局，大窗口单帧就会超过帧预算，所以动画改为直写。
 - 交接：动画卸载时 layout effect 的清理先于 Ink 渲染下一棵树执行，此时写入 `同步开始 + 清屏 + 光标归位`，Ink 随后的首帧是从光标处整屏写出，并以自己的同步结束收尾，所以清屏与工作面首帧在同一次同步更新内完成，最后一帧的任何格子都不会残留（Ink 只做行级差分，Windows 控制台已知会留下旧帧）。120ms 后补一个同步结束兜底；Ctrl+C 退出时不清屏。尺寸变化后 300ms 内整帧重绘，覆盖 resize 重绘写出的清屏。
 - `honeycomb.ts` 是纯平顶六边形生成器：蜂房宽 L+2s、高 2s+1，原点为 x=c(L+s)+dx、y=2sq+(奇数列?s:0)+dy，共享边字符一致；四周多生成一圈再裁剪。按 XL / L / M / S 档生成，王台剔除交叠蜂房，选取正上方最近的完整蜂王格。几何按 columns、rows、tier 缓存，限制 8 项。
-- `wordmark.ts` 的 Big 字标由 R/O/A/S/T 五块逐行拼接，每块间一空格，六行各 45 列，A 使用与 O 相同风格的平顶轮廓，五个字母共享顶线和底线。大小字标都按整个块的宽度居中，各行固定从 `block.x` 写出。王台宽度随字标计算。`ignition-frame.ts` 按距蜂王格的归一化距离计算点火时间：蜂王格立即亮起，60ms 后光环向外扩散，600ms 内扫过全窗，每格内部用 @/#/*/+/:/. 燃烧 180ms，轮廓随后经暗 accent 冷却 160ms 回静止边框，约 18% 固定 hash 余烬只在冷却前半段出现；1000ms 时全部稳定，完成帧保持 300ms。蜂王格最后绘制以覆盖共享边，也随时间冷却；完成帧所有蜂房均为静止样式，只有字标、副标题、信息行带颜色。字标在 300–800ms 逐列揭示，800ms 显示副标题，920ms 显示信息行。帧以逐格字符和样式表示，宽字符后一格为空串。标题版本取自 package.json。缩放只换几何，不重置 1300ms 时钟；mono 仅用粗体与暗色。
+- `wordmark.ts` 的 Big 字标由 R/O/A/S/T 五块逐行拼接，每块间一空格，六行各 45 列，A 使用与 O 相同风格的平顶轮廓，五个字母共享顶线和底线。大小字标都按整个块的宽度居中，各行固定从 `block.x` 写出。王台宽度随字标计算。`ignition-frame.ts` 按距蜂王格的归一化距离计算点火时间：蜂王格立即亮起，40ms 后光环向外扩散，420ms 内扫过全窗，每格内部用 @/#/*/+/:/. 燃烧 140ms，轮廓随后经暗 accent 冷却 120ms 回静止边框，约 18% 固定 hash 余烬只在冷却前半段出现；720ms 时全部稳定，完成帧保持 120ms。蜂王格最后绘制以覆盖共享边，也随时间冷却；完成帧所有蜂房均为静止样式，只有字标、副标题、信息行带颜色。字标在 140–480ms 逐列揭示，480ms 显示副标题，640ms 显示信息行。帧以逐格字符和样式表示，宽字符后一格为空串。标题版本取自 package.json。缩放只换几何，不重置 840ms 时钟；mono 仅用粗体与暗色。
 - `terminal.tsx` 提供 ASCII、减少动画、gutter、mouse 和 hints 偏好；TERM=dumb 自动启用 ASCII 和减少动画。
 
 ### 命令
@@ -464,7 +469,7 @@ YAML 兼容 `~/.roast/templates/` 和 `.roast/templates/`，新增同级 `strate
 
 strategyUsesN 根据 playbook 中允许空格的 n 占位符或 YAML n 判断，两步策略面板仅对使用 n 的策略显示 2–8 的并行数。当前策略保留会话 n，其他优先 YAML n，确认一次更新 strategy / n。文本命令支持名称加 n 或纯数字 n，非法输入不改变 meta。任务面板使用当前会话 n，Deck 标记与 `/status` 仅在 usesN 时显示 n，显式 n 对所有策略仍是 writer 并发上限。
 
-模型路由（`model-routing.ts`）：用户指定的角色模型（配置的 `swarm.models`、`--role-model`，包括 `inherit`）优先且锁定。其余角色由 Queen 通过 `configure_swarm` 或在 `spawn_agent` 时指定，可选范围是已配置、受信任的模型，Queen 能看到它们的价格和上下文长度。都没有指定时跟随主会话。
+模型路由（`model-routing.ts`）中，用户指定的角色模型（配置的 `swarm.models`、`--role-model`，包括 `inherit`）优先且锁定。其余角色由 Queen 通过 `configure_swarm` 或在 `spawn_agent` 时指定，可选范围是已配置、受信任的模型，Queen 能看到它们的价格和上下文长度。都没有指定时跟随主会话。显式 `inherit` 同时锁定主模型的推理强度。恢复自动选择时保存 `auto`，配置合并后移除该角色原有的模型与强度覆盖，并刷新 `agent-models` 系统提示段。
 
 ### 自定义角色
 
@@ -476,6 +481,37 @@ profile 清单在会话装配时渲染为 system 分段 `agents`（order 302）�
 - profile 的 model / effort 视为用户指定：优先于 `swarm.models[基础角色]`，Queen 传入不同值时报错；`inherit` 表示主模型。最终仍经 `modelFor` 校验 provider 已配置且受信任。
 - 工具白名单由 `profileGuard` 在角色守卫之后、权限检查之前拦截，只能收窄基础角色的范围；协作协议工具始终放行。
 - `AgentInfo.profile` 与 spawn_agent 结果 metadata 记录 profile，恢复时从 metadata 和调用参数重建；旧日志没有这些字段，按 id 前缀推断角色。
+
+## 跨工具协作
+
+`src/link/` 将同一个项目中的多个独立会话组织为本地房间。原生 Hive 仍由 `Supervisor` 管理进程内的成员树、权限、租约、任务图和上下文。Link 只在显式连接时加入主会话，独立成员不计入这棵树，不能取得内部成员的权限、运行时和模型历史。MCP 客户端与具名 Roast 主会话使用相同的工具实现。
+
+### 事件与连接
+
+`linkReadAccess` 在每次响应前读取项目规则，按工具与目标缓存本次决策。房间面板和当前会话中的命令还要满足会话权限。MCP 的 `roast://hive/guide` 提供静态接入说明。联机订阅和时间线都要过滤受限记录。
+
+- `journal.ts` 以规范化项目路径和房间名定位 `ROAST_HOME/link/` 下的日志。每条事件先写入唯一临时目录，再重命名为序号目录。目标非空时无法覆盖，并发失败方补读新事件后重新执行状态校验。进程意外退出留下的临时目录不会参与重放。底层要求本地文件系统支持目录原子重命名。
+- `RoomState.fold` 顺序投影成员、任务、黑板、记忆。消息按序号寻址，读取游标由各客户端保管。每次读取和追加都重新核对项目信任。`client.ts` 用名称、进程存活检查和临时会话 ID 防止重名与过期报告。此机制用于同用户下的协作，不提供账号间身份认证。
+- `tools.ts` 固定工具定义，`server.ts` 通过 MCP SDK 暴露 stdio。原生会话在首次创建时注册同一组工具，主会话通过现有执行管线访问，子成员不能使用主会话身份。`/resume` 复用 CLI 持有的连接，关闭 TUI 时先取消收件箱等待。外部消息只更新界面，主动读取的结果才按普通工具事件进入模型上下文。协作时间线独立于原生日志，`/rewind` 不撤回已发消息。
+- `memory.ts` 保存房间内显式发布的经验、作者、Git 版本和关联文件指纹。读取时比较磁盘字节，权限变化或文件缺失也会使关联记录过期。复核记录保留原作者，撤下是新的事件，旧的时间线可回看。
+
+### 调度和接力
+
+调用方可以为外部驱动指定模型，为 Codex 指定 Fast。Codex 在发送目标前先核对线程返回的模型与服务档位，Claude Code 在初始化和返回消息时核对别名或具体型号。`HarnessRun` 分别记录请求和实际报告的信息。路由异常时停止处理输出，仅保留已收到的最终用量。并行竞赛先统一校验模型参数和权限。
+
+`delegate` 只能依赖已存在的任务，因此创建顺序也是拓扑序。领取在同一轮日志提交中检查目标、依赖和当前状态；报告和交接校验持有人连接。只读评审复制目标快照和验收条件。`worker` 仅接受启动后、来自指定在线连接、直接发给本端的一次新委托。成员提供的文字不会设置命令名、权限、工作目录或审批标志。
+
+`runner.ts` 将 CLI 明确授权的任务交给原生会话或 `drivers/` 中的 Codex app-server、Claude Code、ACP 或自定义 JSONL 驱动。每次运行都新建独立工作树；无法隔离时停止。成员自行报告的验证结果与原生 `VerifyGate` 凭据、Arena 实跑结果分开。进度事件只用于查看，不作为报告重放。费用按任务与尝试序号匹配启动和最终用量，未返回有效金额时保留未知。托管运行的取消请求触发 AbortSignal，进程收尾后保留现场，迟到的回答不能改回成功。
+
+`relay*.ts` 通过临时索引、原始 Git 对象及本地引用保留起点与每次冻结状态。交接传递报告、决策、失败经历、待办、验证说明和文件状态。恢复或分叉只创建新目录，不自动执行历史指令。加载回写字节后，紧邻写入点再次校验任务、逐文件权限和起点内容。冲突时停止，失败时按已完成的修改回滚。清理只处理当前项目已登记的闲置副本。
+
+### Arena
+
+`arena-git.ts` 用独立 Git 对象库冻结基线、候选实现和测试。`arena-run.ts` 对每个实现依次覆盖各来源的测试路径，每条命令在新的临时副本中运行。冻结方案包含项目身份、版本、路径规则、树对象和命令，不保存执行授权。矩阵记录命令、退出状态、耗时和有界输出。`contrasts` 标出同一测试来源和命令下能区分实现的结果。重跑复用冻结输入，应用则从同一份冻结方案选择实现和路径，单独检查权限与工作区冲突。
+
+`challengeOf` 派生任务持有出题时的实现快照。每次交付相对它检查路径和删除，允许范围与 Arena 默认测试匹配规则共用。`link compare` 把房间名和任务版本固定在冻结计划内。每次完整执行后按检查结果重算推荐，向原房间追加记录编号、各任务快照、通过数与推荐，测试输出仍保留在本地 Arena 记录里。
+
+工作树和临时目录都无法限制进程的系统权限。外部驱动独立运行，无法沿用 Roast 内部逐工具审批。启动、源码外发、测试和应用均由相应 CLI 选项单独授权。详细边界见[使用指南](USAGE.md#hive-link)。
 
 ## 扩展
 

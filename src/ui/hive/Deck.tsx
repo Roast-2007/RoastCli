@@ -3,19 +3,20 @@ import type { InputActions } from '../input/InputBox.js';
 import type { ApprovalActions } from '../components/InteractionCard.js';
 import { deckRegions } from './hitmap.js';
 import { createDeckMouse } from './deck-mouse.js';
-import { AgentMenu } from './AgentMenu.js';
+import { AgentMenu, canSteer } from './AgentMenu.js';
+import { missionTabOrder } from './tabs.js';
 import { displayWidth } from '../../core/text-width.js';
 import { useDeckFunctionKeys } from './function-keys.js';
 import { useViewport } from '../viewport.js';
 import path from 'node:path';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import type { Session } from '../../agent/session.js';
 import type { RuntimeInput } from '../../agent/runtime.js';
 import type { UiController } from '../controller.js';
 import type { UiStore } from '../store/store.js';
-import { ThemeContext, pickTheme, useTheme } from '../theme.js';
-import { TerminalContext, terminalPreferences, useTerminal } from '../terminal.js';
+import { ThemeContext, useTheme } from '../theme.js';
+import { TerminalContext, useAppearance, useGlyphs, useTerminal } from '../terminal.js';
 import { InputBox } from '../input/InputBox.js';
 import { createEditor, editorReducer, textOf, type EditorState } from '../input/editor.js';
 import { readClipboardImage } from '../../core/clipboard.js';
@@ -65,11 +66,7 @@ export interface DeckProps {
 }
 export function Deck(props: DeckProps) {
   const ui = useSyncExternalStore(props.store.subscribe, props.store.getState);
-  const theme = pickTheme(process.env, ui.meta.theme ?? props.session.config.ui?.theme);
-  const terminal = useMemo(
-    () => terminalPreferences(process.env, { ...props.session.config.ui, mouse: ui.meta.mouse ?? props.session.config.ui?.mouse }),
-    [props.session, ui.meta.mouse],
-  );
+  const { theme, terminal } = useAppearance(props.session.config.ui, ui.meta);
   return (
     <ThemeContext.Provider value={theme}>
       <TerminalContext.Provider value={terminal}>
@@ -83,6 +80,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     theme = useTheme(),
     { ascii, motion, mouse, hints } = useTerminal();
   const { rows, columns } = useViewport();
+  const glyph = useGlyphs();
   const ui = useSyncExternalStore(store.subscribe, store.getState),
     main = ui.agents.main!;
   const localDraft = useRef<{ seed?: number; state?: EditorState }>({}),
@@ -94,7 +92,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     focusRef.current = next;
     setFocus(next);
   };
-  const [menu, setMenu] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ id: string; quick?: boolean } | null>(null);
   const inputActions = useRef<InputActions | null>(null),
     approvalActions = useRef<ApprovalActions | null>(null),
     toolScroll = useRef<(() => void) | null>(null);
@@ -103,8 +101,8 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
   const [selected, setSelected] = useState('main'),
     [tab, setTab] = useState(() =>
       session.resumedFrom && latestMission(main) && !parsePlan(session.swarm.board.read('/mission/plan')?.value)?.length ? 1 : 0,
-    ),
-    [narrow, setNarrow] = useState(1);
+    );
+  const narrow = focus === 'colony' ? 0 : 1;
   const [zoom, setZoom] = useState(false),
     [zoomFollow, setZoomFollow] = useState(true),
     [detailCall, setDetailCall] = useState<string>();
@@ -112,9 +110,9 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     [signalOffset, setSignalOffset] = useState(0),
     [colonyOffset, setColonyOffset] = useState(0),
     [detail, setDetail] = useState(false);
-  const nav = useRef({ offset, tab, narrow });
-  nav.current = { offset, tab, narrow };
-  const cancel = useRef<string | null>(null),
+  const nav = useRef({ offset, tab, selected });
+  nav.current = { offset, tab, selected };
+  const cancel = useRef<{ id: string; at: number } | null>(null),
     lastEsc = useRef(0),
     escHint = useRef(false);
   const [now, setNow] = useState(Date.now());
@@ -126,14 +124,21 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       commands: [...COMMANDS, ...skillCommands(session.skills.list()), ...mcpPromptCommands(session)],
       files: (q: string) => files.match(q),
       members: (q: string) =>
-        ['queen', ...ui.meta.swarm.filter((agent) => agent.parentId).map((agent) => agent.id)].filter((id) => id.startsWith(q)),
+        ['queen', ...ui.meta.swarm.filter((agent) => agent.parentId && canSteer(agent)).map((agent) => agent.id)].filter((id) =>
+          id.startsWith(q),
+        ),
     }),
     [session, files, ui.meta.swarm],
   );
   const agents = useMemo(() => treeOrder(ui.meta.swarm), [ui.meta.swarm]);
   const current = agents.find((agent) => agent.id === selected) ?? agents[0];
+  const menuAgent = agents.find((agent) => agent.id === menu?.id);
+  useEffect(() => {
+    if (menu && !menuAgent) setMenu(null);
+  }, [menu, menuAgent]);
   const card = ui.meta.interactions[0],
     layout = deckLayout(columns, rows, Boolean(card), hints !== 'off');
+  const tabOrder = missionTabOrder(!layout.signals, layout.narrow);
   useEffect(() => {
     if (focus === 'signals' && !layout.signals) changeFocus('mission');
   }, [focus, layout.signals]);
@@ -142,6 +147,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     phase = missionPhase(main, agents);
   useDiffReviews(session, store, ui, current?.id ?? 'main', !splash && tab === 2 && !card && !ui.meta.overlay);
   const openHelp = () => store.setMeta({ overlay: 'help' });
+  const openPalette = () => store.setMeta({ overlay: 'palette' });
   useMouseReporting();
   useDeckFunctionKeys(
     !splash && !card && !ui.meta.overlay && !detail && !menu,
@@ -192,20 +198,21 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     [output, selectedView, tab, layout.compact, layout.mission, layout.body, ascii, thoughts],
   );
   const padding = outputPadding(columns, session.config.ui?.markdown?.padding);
+  const searching = ui.meta.overlay === 'find';
   const zoomRows = useMemo(
     () =>
-      selectedView && zoom
+      selectedView && (zoom || searching)
         ? fullOutput(selectedView, Math.max(1, columns - 2 * padding), ascii, session.config.ui?.markdown?.spacing ?? 1, 0, false, thoughts)
         : [],
-    [fullOutput, selectedView, zoom, columns, padding, ascii, session, thoughts],
+    [fullOutput, selectedView, zoom, searching, columns, padding, ascii, session, thoughts],
   );
+  const [hit, setHit] = useState<(typeof zoomRows)[number]>();
   const zoomCount = Math.max(0, layout.body - 1),
     zoomScroll = useScroll(zoomRows.length, zoomCount);
   const zoomStart = zoomFollow ? zoomScroll.max : zoomScroll.start;
   const planLines = planDetailLines(session.swarm.board.read('/mission/plan')?.value, ui, Math.max(1, columns - 2 * padding), ascii);
   const planZoom = usePlanZoom(planLines, zoomCount, { tab, narrow, selected, offset }, (nav) => {
     setTab(nav.tab);
-    setNarrow(nav.narrow);
     setSelected(nav.selected);
     setOffset(nav.offset);
   });
@@ -219,9 +226,10 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     zoom: expanded,
     plan: tab === 0,
     output: tab === 1,
-    tabs: !layout.signals && !layout.narrow ? 7 : 6,
+    tabs: tabOrder.length,
   });
   const closeZoom = () => {
+    setHit(undefined);
     if (planZoom.active) planZoom.close();
     else setZoom(false);
   };
@@ -290,17 +298,42 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     store.setMeta({ thinking: next });
   };
   const select = (delta: number) => {
-    const index = Math.max(0, Math.min(agents.length - 1, agents.findIndex((agent) => agent.id === current?.id) + delta));
-    setSelected(agents[index]?.id ?? 'main');
+    const index = Math.max(0, Math.min(agents.length - 1, agents.findIndex((agent) => agent.id === nav.current.selected) + delta));
+    nav.current.selected = agents[index]?.id ?? 'main';
+    nav.current.offset = 0;
+    setSelected(nav.current.selected);
     setColonyOffset(Math.min(colonyMax, Math.max(0, index - Math.max(1, layout.body - 4) + 1)));
     setOffset(0);
     cancel.current = null;
   };
-  const pickTab = (next: number) => {
+  const pickTab = (next: number, focusMission = true) => {
     nav.current.tab = next;
+    nav.current.offset = 0;
     setTab(next);
     setOffset(0);
-    if (layout.narrow) setNarrow(1);
+    if (focusMission) changeFocus('mission');
+  };
+  const cycleTab = (direction: number) => {
+    const index = tabOrder.indexOf(nav.current.tab);
+    if (layout.narrow && focusRef.current === 'colony') return pickTab(direction < 0 ? tabOrder.at(-1)! : tabOrder[0]!);
+    const next = index < 0 ? (direction < 0 ? tabOrder.length - 1 : 0) : (index + direction + tabOrder.length) % tabOrder.length;
+    pickTab(tabOrder[next]!, layout.narrow);
+  };
+  const agentAction = (action: 'steer' | 'pause' | 'cancel' | 'menu') => {
+    const agent = agents.find((item) => item.id === nav.current.selected);
+    if (!agent) return;
+    if (action === 'menu') return setMenu({ id: agent.id });
+    if (!canSteer(agent)) return controller.toast('成员已结束，可查看输出与报告', 'warn');
+    if (action === 'steer') return setMenu({ id: agent.id, quick: true });
+    if (agent.id === 'main' && !controller.isRunning()) return controller.toast('主会话当前空闲');
+    if (action === 'pause') return controller.toast(controller.togglePause(agent.id));
+    const at = Date.now();
+    if (cancel.current?.id === agent.id && at - cancel.current.at <= 2000) {
+      cancel.current = null;
+      return controller.cancelAgent(agent.id);
+    }
+    cancel.current = { id: agent.id, at };
+    controller.toast(`再次按 x 取消 ${agent.id} 及其子任务（2 秒内）`, 'warn', 2000);
   };
   const openSignal = (target: Extract<import('./hitmap.js').Target, { kind: 'signal' }>) => {
     if (target.type === 'approval') {
@@ -310,11 +343,9 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     if (target.type === 'message') {
       setSelected(target.id);
       pickTab(3);
-      changeFocus('mission');
     }
     if (target.type === 'board') {
       pickTab(4);
-      changeFocus('mission');
       const lines = paneLines(missionLines(session, ui, 4, selected, ascii), layout.mission, layout.body);
       const index = lines.findIndex((line) => line.text.startsWith(target.id + ' '));
       nav.current.offset = Math.max(0, lines.length - paneMetrics(layout.mission, layout.body).count - Math.max(0, index));
@@ -326,7 +357,10 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       if (key.eventType === 'release') return;
       if (input === '\ue019' || input === '\ue014') return;
       if (parseMouse(input).length) return;
+      if (input !== 'x') cancel.current = null;
       if (key.ctrl && input === 'g') return onExit();
+      if (key.ctrl && input === 'p') return openPalette();
+      if (key.ctrl && input === 'f' && !detail && !layout.compact) return store.setMeta({ overlay: 'find' });
       if (key.ctrl && input === 'c') {
         if (controller.ctrlC(draft.state ? textOf(draft.state) : '') === 'clear') {
           draft.state = editorReducer(draft.state ?? createEditor(history), { type: 'set', text: '' });
@@ -386,44 +420,20 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       if (key.return && focusRef.current === 'mission' && tab === 1) return enterZoom();
       if (key.return && focusRef.current === 'mission' && tab === 0) return enterPlan();
       if (input === '?') return openHelp();
-      if (focusRef.current === 'colony' && input === ' ') return setMenu(current?.id ?? 'main');
+      if (focusRef.current === 'colony' && input === ' ') return agentAction('menu');
       if (key.return && focusRef.current === 'signals') {
         const region = regions.find((region) => region.target.kind === 'signal');
         if (region?.target.kind === 'signal') openSignal(region.target);
         return;
       }
       if (key.escape || input === 'i') return changeFocus('input');
-      if (input !== 'x') cancel.current = null;
-      if (/^[1-7]$/.test(input))
-        return pickTab(
-          layout.signals === 0 && !layout.narrow ? [0, 1, 2, 6, 3, 4, 5][Number(input) - 1]! : Number(input) === 7 ? 6 : Number(input) - 1,
-        );
-      if (layout.narrow && (input === '[' || input === ']')) {
-        const next = (nav.current.narrow + (input === '[' ? 4 : 1)) % 5;
-        nav.current.narrow = next;
-        setNarrow(next);
-        if (next > 0) {
-          setTab([0, 0, 1, 2, 6][next]!);
-          setOffset(0);
-        }
-        return;
-      }
-      if (input === 'm' && current) {
-        const text = `@${current.id === 'main' ? 'queen' : current.id} `;
-        draft.state = editorReducer(draft.state ?? createEditor(history), { type: 'set', text });
-        store.setMeta((meta) => ({ inputSeed: { key: meta.inputSeed.key + 1, text, screen: 'hive' } }));
-        draft.seed = store.getState().meta.inputSeed.key;
-        return changeFocus('input');
-      }
-      if (input === 'p' && current) return store.addNotice('main', controller.togglePause(current.id));
-      if (input === 'x' && current) {
-        if (cancel.current === current.id) {
-          cancel.current = null;
-          return controller.cancelAgent(current.id);
-        }
-        cancel.current = current.id;
-        return store.setMeta({ toast: { text: `再按 x 取消 ${current.id} 及其子 agent`, tone: 'warn' } });
-      }
+      if (key.ctrl || key.meta) return;
+      if (key.leftArrow || input === '[') return cycleTab(-1);
+      if (key.rightArrow || input === ']') return cycleTab(1);
+      if (/^[1-7]$/.test(input)) return pickTab(tabOrder[Number(input) - 1] ?? 6, layout.narrow);
+      if (input === 'm') return agentAction('steer');
+      if (input === 'p') return agentAction('pause');
+      if (input === 'x') return agentAction('cancel');
       if (input === 'd') return pickTab(2);
       if (focusRef.current === 'colony') {
         if (key.pageUp) return select(-Math.max(1, layout.body - 3));
@@ -432,10 +442,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
         if (key.downArrow || input === 'j') return select(1);
         if (key.home || input === 'g') return select(-agents.length);
         if (key.end || input === 'G') return select(agents.length);
-        if (key.return) {
-          pickTab(1);
-          return changeFocus('mission');
-        }
+        if (key.return) return pickTab(1);
       }
       if (key.upArrow || input === 'k') move(1);
       if (key.downArrow || input === 'j') move(-1);
@@ -484,17 +491,13 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     interaction: Boolean(card),
     hints: fitKeyHints(hintItems, columns),
   });
-  const prefill = (id: string) => {
-    const text = `@${id === 'main' ? 'queen' : id} `;
-    draft.state = editorReducer(draft.state ?? createEditor(history), { type: 'set', text });
-    store.setMeta((meta) => ({ inputSeed: { key: meta.inputSeed.key + 1, text, screen: 'hive' } }));
-    draft.seed = store.getState().meta.inputSeed.key;
-    changeFocus('input');
-  };
   const runHint = (action: string) => {
+    if (action !== 'cancel') cancel.current = null;
     if (card) {
       if (action.startsWith('approve:')) approvalActions.current?.choose(Number(action.slice(8)));
       else if (action === 'approval-next') approvalActions.current?.next();
+      else if (action === 'answer') approvalActions.current?.confirm();
+      else if (action === 'skip') approvalActions.current?.skip();
       return;
     }
     if (action === 'submit') inputActions.current?.enter();
@@ -520,26 +523,11 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
     if (action === 'plan-open') enterPlan();
     if (action === 'tool-scroll') toolScroll.current?.();
     if (action === 'select-next') select(1);
-    if (action === 'output' || action === 'diff') {
-      pickTab(action === 'output' ? 1 : 2);
-      changeFocus('mission');
-    }
-    if (action === 'menu') setMenu(current?.id ?? 'main');
-    if (action === 'steer') prefill(current?.id ?? 'main');
-    if (action === 'pause' && current) store.addNotice('main', controller.togglePause(current.id));
-    if (action === 'cancel' && current) {
-      if (cancel.current === current.id) {
-        cancel.current = null;
-        controller.cancelAgent(current.id);
-      } else {
-        cancel.current = current.id;
-        store.setMeta({ toast: { text: `再按 x 取消 ${current.id} 及其子 agent`, tone: 'warn' } });
-      }
-    }
-    if (action === 'tab-next') {
-      const order = !layout.signals && !layout.narrow ? [0, 1, 2, 6, 3, 4, 5] : [0, 1, 2, 3, 4, 5];
-      pickTab(order[(order.indexOf(tab) + 1) % order.length]!);
-    }
+    if (action === 'output' || action === 'diff') pickTab(action === 'output' ? 1 : 2);
+    if (action === 'menu' || action === 'steer' || action === 'pause' || action === 'cancel') agentAction(action);
+    if (action === 'tab-next') cycleTab(1);
+    if (action === 'palette') openPalette();
+    if (action === 'hive-settings') controller.runCommand('/hive');
     if (action === 'scroll' || action === 'page') move(action === 'scroll' ? 1 : Math.max(1, layout.body - 4));
     if (action === 'top')
       move(expanded ? (planZoom.active ? planLines.length : zoomRows.length) : focusRef.current === 'signals' ? signalMax : maxOffset);
@@ -554,7 +542,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       if (!events.length || mouse === false) return;
       handleMouse.current(
         events,
-        detail ? regions.filter((region) => region.target.kind === 'hint') : regions,
+        detail && !card ? regions.filter((region) => region.target.kind === 'hint') : regions,
         {
           zoom,
           plan: enterPlan,
@@ -585,7 +573,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
             cancel.current = null;
           },
           tab: pickTab,
-          menu: setMenu,
+          menu: (id) => setMenu({ id }),
           scroll: (pane, delta) => {
             if (expanded) {
               scrollZoom(delta);
@@ -606,11 +594,10 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
         Boolean(card),
       );
     },
-    { isActive: !splash && !ui.meta.overlay && !menu },
+    { isActive: !splash && (Boolean(card) || (!ui.meta.overlay && !menu)) },
   );
-  const menuAgent = agents.find((agent) => agent.id === menu);
   const cost = session.cost(),
-    runningChildren = agents.filter((agent) => agent.parentId && ['queued', 'running', 'waiting', 'paused'].includes(agent.state)).length;
+    runningChildren = agents.filter((agent) => agent.parentId && canSteer(agent)).length;
   const center = (
     <MissionPane
       session={session}
@@ -626,10 +613,19 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
       signals={!layout.signals && !layout.narrow}
     />
   );
-  const header = `ROAST HIVE v${VERSION} · ${session.providerName}:${session.model} · ${path.basename(cwd)} ${branch ? `⎇ ${branch}` : ''} · ${phase}${mission ? ` #${mission.missionId.slice(1)} · ${mission.strategy} · ${mission.goal}` : ''}`;
+  const header = [
+    layout.narrow ? 'ROAST HIVE' : `ROAST HIVE v${VERSION}`,
+    mission ? `${phase} #${mission.missionId.slice(1)} · ${mission.strategy}` : phase,
+    `${session.providerName}:${session.model}`,
+    `${path.basename(cwd)}${branch ? ` ${glyph.branch} ${branch}` : ''}`,
+    mission?.goal,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   if (splash)
     return (
       <Ignition
+        onShortcut={(overlay) => store.setMeta({ overlay })}
         session={session}
         height={layout.height}
         columns={columns}
@@ -650,33 +646,51 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
           {terminalText(header)}
         </Text>
       ) : null}
-      {menuAgent && !card ? (
-        <AgentMenu
-          agent={menuAgent}
-          height={layout.body + layout.input + layout.keybar}
-          controller={controller}
-          onClose={() => setMenu(null)}
-          onAction={(action) => {
-            setMenu(null);
-            setSelected(menuAgent.id);
-            if (action === 'steer') prefill(menuAgent.id);
-            else if (action === 'pause') store.addNotice('main', controller.togglePause(menuAgent.id));
-            else {
+      {/* An approval temporarily owns input. Keep the suspended menu and its draft intact. */}
+      <Activity mode={card ? 'hidden' : 'visible'}>
+        {menuAgent ? (
+          <AgentMenu
+            agent={menuAgent}
+            quick={menu?.quick}
+            height={layout.body + layout.input + layout.keybar}
+            controller={controller}
+            onClose={() => setMenu(null)}
+            onAction={(action) => {
+              setMenu(null);
+              setSelected(menuAgent.id);
               pickTab(action === 'output' ? 1 : 2);
-              changeFocus('mission');
+            }}
+          />
+        ) : ui.meta.overlay ? (
+          <Overlay
+            deck
+            kind={ui.meta.overlay}
+            find={
+              layout.compact && !searching
+                ? undefined
+                : {
+                    target: outputAgent === 'main' ? 'Queen' : outputAgent,
+                    rows: zoomRows,
+                    jump: (index) => {
+                      if (layout.compact) throw new Error('请放大窗口后定位输出');
+                      if (planZoom.active) planZoom.close();
+                      setDetail(false);
+                      pickTab(1);
+                      setZoomFollow(false);
+                      setHit(zoomRows[index]);
+                      zoomScroll.move(index - Math.floor(zoomCount / 2));
+                      setZoom(true);
+                    },
+                  }
             }
-          }}
-        />
-      ) : ui.meta.overlay && !card ? (
-        <Overlay
-          deck
-          kind={ui.meta.overlay}
-          session={session}
-          store={store}
-          controller={controller}
-          height={layout.body + layout.input + layout.keybar}
-        />
-      ) : (
+            session={session}
+            store={store}
+            controller={controller}
+            height={layout.body + layout.input + layout.keybar}
+          />
+        ) : null}
+      </Activity>
+      {card || (!menuAgent && !ui.meta.overlay) ? (
         <>
           {layout.body ? (
             detail && !card ? (
@@ -693,6 +707,7 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
               </Box>
             ) : expanded ? (
               <ZoomPane
+                hit={hit}
                 title={
                   planZoom.active
                     ? '计划详情 · Enter / 双击展开 · Esc 返回'
@@ -722,9 +737,9 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
                     offset={Math.min(colonyOffset, colonyMax)}
                   />
                 ) : null}
-                {layout.narrow && (narrow === 0 || focus === 'colony') ? (
+                {layout.narrow && focus === 'colony' ? (
                   <Pane
-                    title="蜂群 计划 输出 改动 信号"
+                    title={ascii ? '蜂群 · Tab 任务区' : '蜂群 · → 任务区'}
                     lines={colonyLines(agents, ui.agents, current?.id ?? 'main', ascii, hints === 'full')}
                     width={columns}
                     height={layout.body}
@@ -808,8 +823,8 @@ function Workspace({ session, store, controller, onExit, inputDraft, initialProm
             )}
           </Box>
         </>
-      )}
-      {!ui.meta.overlay && !menu && layout.keybar ? <KeyBar items={hintItems} columns={columns} /> : null}
+      ) : null}
+      {(card || (!ui.meta.overlay && !menuAgent)) && layout.keybar ? <KeyBar items={hintItems} columns={columns} /> : null}
       {layout.status ? (
         <StatusLine
           mode={ui.meta.mode}

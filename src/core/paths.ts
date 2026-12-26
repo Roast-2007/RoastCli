@@ -48,10 +48,15 @@ export function canonicalPath(p: string): string {
   return isWin ? real.toLowerCase() : real;
 }
 
+/** 仅比较路径分段，不访问磁盘。只有独立的 .. 才表示父目录，..cache 仍然是子目录。 */
+export function isLexicallyInside(dir: string, target: string): boolean {
+  const rel = path.relative(dir, target);
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+
 /** target 是否位于 dir 之内（含 dir 本身）；按规范化路径比较（Windows 下不区分大小写、展开短路径） */
 export function isPathInside(dir: string, target: string): boolean {
-  const rel = path.relative(canonicalPath(dir), canonicalPath(target));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return isLexicallyInside(canonicalPath(dir), canonicalPath(target));
 }
 
 /**

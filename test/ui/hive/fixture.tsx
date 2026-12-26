@@ -30,6 +30,6 @@ export async function deckFixture(columns = 120, rows = 40, ui?: RoastConfig['ui
   await tick();
   return { session, store, controller, tty, stdin, draft, instance,
     send: async (text: string) => { stdin.write(text); await tick(); await instance.waitUntilRenderFlush(); },
-    close: async () => { instance.unmount(); await instance.waitUntilExit(); instance.cleanup(); controller.dispose(); await session.shutdown(); },
+    close: async () => { const exited=instance.waitUntilExit(); instance.unmount(); await exited; instance.cleanup(); controller.dispose(); await session.shutdown(); },
   };
 }
